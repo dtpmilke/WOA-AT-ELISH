@@ -1084,40 +1084,7 @@ struct ElishStdAlloc {
 /* elish D1b-6z4 (2026-11-28): GDI surfaces are mapped uncached (~244 MB/s measured with 8-byte loads,
  * i.e. one bus transaction per load).  Read 64 bytes per instruction (ld1 {v0-v3}) into four
  * independent lanes; the hash only has to be the same function everywhere. */
-#if defined(__aarch64__)
-#include <arm_neon.h>
-#endif
-static inline uint32_t
-ElishRowHash(const uint8_t *row, unsigned width)
-{
-   const unsigned bytes = width * 4u;   /* rows are 4-byte pixels, pitch 256-aligned */
-   uint64_t h0 = 0x9E3779B97F4A7C15ull, h1 = 0xC2B2AE3D27D4EB4Full, h2 = 0x165667B19E3779F9ull,
-            h3 = 0x27D4EB2F165667C5ull;
-   const uint64_t m = 0x100000001B3ull;
-   unsigned i = 0;
-#if defined(__aarch64__)
-   for (; i + 64 <= bytes; i += 64) {
-      const uint64x2x4_t v = vld1q_u64_x4((const uint64_t *)(row + i));
-      h0 = (h0 ^ vgetq_lane_u64(v.val[0], 0) ^ (vgetq_lane_u64(v.val[0], 1) << 1)) * m;
-      h1 = (h1 ^ vgetq_lane_u64(v.val[1], 0) ^ (vgetq_lane_u64(v.val[1], 1) << 1)) * m;
-      h2 = (h2 ^ vgetq_lane_u64(v.val[2], 0) ^ (vgetq_lane_u64(v.val[2], 1) << 1)) * m;
-      h3 = (h3 ^ vgetq_lane_u64(v.val[3], 0) ^ (vgetq_lane_u64(v.val[3], 1) << 1)) * m;
-   }
-#else
-   for (; i + 64 <= bytes; i += 64) {
-      uint64_t v[8];
-      memcpy(v, row + i, 64);
-      h0 = (h0 ^ v[0] ^ (v[1] << 1)) * m;
-      h1 = (h1 ^ v[2] ^ (v[3] << 1)) * m;
-      h2 = (h2 ^ v[4] ^ (v[5] << 1)) * m;
-      h3 = (h3 ^ v[6] ^ (v[7] << 1)) * m;
-   }
-#endif
-   for (; i + 4 <= bytes; i += 4)
-      h0 = (h0 ^ *(const uint32_t *)(row + i)) * m;
-   uint64_t h = (h0 ^ (h1 * 31) ^ (h2 * 1009) ^ (h3 * 65537)) * m;
-   return (uint32_t)(h ^ (h >> 32));
-}
+#include "ElishRowHash.h"
 
 static unsigned
 ElishGdiUploadRows(Device *pDevice, struct pipe_resource *res, const uint8_t *base, unsigned pitch,
