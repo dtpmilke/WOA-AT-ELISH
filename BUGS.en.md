@@ -1,6 +1,6 @@
 # Bug list
 
-[中文](BUGS.md) | English
+[中文](BUGS.md) | English | [Русский](BUGS.ru.md)
 
 This list has two parts: **fixed issues** and **open / known issues**, grouped by module. Version numbers in parentheses match the author's development log.
 

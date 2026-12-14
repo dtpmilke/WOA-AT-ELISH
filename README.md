@@ -1,6 +1,6 @@
 # 小米平板 5 Pro（elish，SM8250）Windows 11 ARM64 移植
 
-中文 | [English](README.en.md)
+中文 | [English](README.en.md) | [Русский](README.ru.md)
 
 这个仓库收录移植过程中**我们自己写的源码**：UEFI 上的改动、电源驱动（PEP）、Adreno 650 显卡驱动（内核态加用户态）、触控、蓝牙和亮度驱动，以及刷机、安装和调试脚本。还附带整个系统的问题清单。
 

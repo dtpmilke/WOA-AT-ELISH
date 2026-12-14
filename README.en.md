@@ -1,6 +1,6 @@
 # Xiaomi Pad 5 Pro (elish, SM8250) Windows 11 ARM64 port
 
-[中文](README.md) | English
+[中文](README.md) | English | [Русский](README.ru.md)
 
 This repository collects **the source code we wrote ourselves** during the port:
 - UEFI changes and a power engine plug-in (PEP);
