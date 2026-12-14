@@ -32,6 +32,7 @@
 
 
 #include "Resource.h"
+#include "ElishGdiPolicy.h"
 #include "Format.h"
 #include "State.h"
 #include "Query.h"
@@ -1394,6 +1395,7 @@ ElishOpenStdAlloc(D3D10DDI_HDEVICE hDevice, const D3D10DDIARG_OPENRESOURCE *pOpe
    pResource->hGdiAlloc = pOpenResource->pOpenAllocationInfo[0].hAllocation;
    pResource->gdiPitch = sd->Pitch ? sd->Pitch : templat.width0 * 4;
    pResource->gdiSerial = 0;
+   pResource->gdiFails = 0;
    if (pResource->gdiDirect)
       return;                    /* elish D1b-6: nothing to mirror */
    if (pDevice->ngdi < ELISH_MAX_GDI)
@@ -1468,7 +1470,7 @@ ElishGdiRefresh(Device *pDevice, Resource *pResource)
    if (!pResource || !pResource->hGdiAlloc || !pResource->resource || pResource->gdiDirect)
       return;
    const UINT serial = pDevice->present_serial + 1;   /* 0 = never refreshed */
-   if (pResource->gdiSerial == serial || pResource->gdiFails >= 8)
+   if (!ElishGdiShouldRefresh(serial, pResource->gdiSerial, pResource->gdiFails))
       return;
    pResource->gdiSerial = serial;
    if (!pDevice->KTCallbacks.pfnLockCb || !pDevice->KTCallbacks.pfnUnlockCb)
@@ -1481,11 +1483,15 @@ ElishGdiRefresh(Device *pDevice, Resource *pResource)
    lk.Flags.LockEntire = 1;
    HRESULT hr = pDevice->KTCallbacks.pfnLockCb(pDevice->hDevice, &lk);
    if (FAILED(hr) || !lk.pData) {
-      if (++pResource->gdiFails <= 3)
+      if (pResource->gdiFails < 8)
+         ++pResource->gdiFails;
+      if (pResource->gdiFails <= 3)
          DebugPrintf("elishumd: gdi: pfnLockCb(alloc 0x%x) = 0x%08lx (fail %u)\n",
                      pResource->hGdiAlloc, (unsigned long)hr, pResource->gdiFails);
       return;
    }
+   const bool recovering = pResource->gdiFails != 0;
+   pResource->gdiFails = 0;
    struct pipe_resource *res = pResource->resource;
    const int64_t t0 = os_time_get_nano();
    const uint8_t *base = (const uint8_t *)lk.pData;
@@ -1538,7 +1544,7 @@ ElishGdiRefresh(Device *pDevice, Resource *pResource)
        * the range the sampled mode would have rescanned. */
       const bool full = pDevice->gdi_full_serial && pDevice->present_serial == pDevice->gdi_full_serial;
       const unsigned phase = pDevice->present_serial & 7u;
-      const bool exact = pDevice->gdi_exact > 0;
+      const bool exact = ElishGdiCompareAll(pDevice->gdi_exact, W, H, recovering);
       unsigned lo = 0, hi = H;            /* rows compared exactly */
       unsigned slo = H, shi = 0;          /* the sampled mode's rescan range (for the statistics) */
       if (!exact) {
