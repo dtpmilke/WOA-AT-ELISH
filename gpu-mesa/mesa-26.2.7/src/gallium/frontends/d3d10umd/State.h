@@ -297,6 +297,8 @@ struct Resource
    UINT gdiPitch;
    UINT gdiSerial;
    UINT gdiFails;
+   unsigned gdiSamplePhase;
+   int64_t gdiLastCompletionNs;
    /* elish D1b-4j: per-row hashes (rows sampled in 8 rotating phases) - only changed rows upload */
    uint32_t *gdiRowHash;
    /* elish D1b-6: the texture IS the GDI allocation (GPU VA mapped through the runtime, imported into

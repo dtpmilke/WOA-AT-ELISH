@@ -1363,6 +1363,8 @@ ElishOpenStdAlloc(D3D10DDI_HDEVICE hDevice, const D3D10DDIARG_OPENRESOURCE *pOpe
    pResource->gdiPitch = sd->Pitch ? sd->Pitch : templat.width0 * 4;
    pResource->gdiSerial = 0;
    pResource->gdiFails = 0;
+   pResource->gdiSamplePhase = 0;
+   pResource->gdiLastCompletionNs = 0;
    if (pResource->gdiDirect)
       return;                    /* elish D1b-6: nothing to mirror */
    if (pDevice->ngdi < ELISH_MAX_GDI)
@@ -1510,11 +1512,12 @@ ElishGdiRefresh(Device *pDevice, Resource *pResource)
        * Full-check frames (D1b-5b diagnostics) compare everything and count changed rows outside
        * the range the sampled mode would have rescanned. */
       const bool full = pDevice->gdi_full_serial && pDevice->present_serial == pDevice->gdi_full_serial;
-      const unsigned phase = pDevice->present_serial & 7u;
-      const bool exact = ElishGdiCompareAll(pDevice->gdi_exact, W, H, recovering);
+      const bool exact = ElishGdiCompareAll(pDevice->gdi_exact, W, H, recovering) ||
+                         ElishGdiAfterPause(t0, pResource->gdiLastCompletionNs);
       unsigned lo = 0, hi = H;            /* rows compared exactly */
       unsigned slo = H, shi = 0;          /* the sampled mode's rescan range (for the statistics) */
       if (!exact) {
+         const unsigned phase = ElishGdiNextPhase(pResource->gdiSamplePhase);
          int mn = -1, mx = -1;
          for (unsigned y = phase; y < H; y += 8) {
             if (ElishRowHash(base + (size_t)y * pitch, W) != pResource->gdiRowHash[y]) {
@@ -1554,7 +1557,8 @@ ElishGdiRefresh(Device *pDevice, Resource *pResource)
       if (rs >= 0)
          uploaded += ElishGdiUploadRows(pDevice, res, base, pitch, rs, re);
    }
-   pDevice->gdi_ms += (os_time_get_nano() - t0) / 1e6;
+   pResource->gdiLastCompletionNs = os_time_get_nano();
+   pDevice->gdi_ms += (pResource->gdiLastCompletionNs - t0) / 1e6;
    if (pDevice->gdi_full_serial && pDevice->present_serial == pDevice->gdi_full_serial)
       pDevice->gdi_full_ms += (os_time_get_nano() - t0) / 1e6;
    pDevice->gdi_checks++;

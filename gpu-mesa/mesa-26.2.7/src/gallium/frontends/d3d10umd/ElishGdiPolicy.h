@@ -1,5 +1,22 @@
 // GDI mirror policy. No Windows dependencies so host tests can cover it.
 #pragma once
+#include <stdint.h>
+
+// Keep the sampling phase local to the mirror. A surface bound every
+// eighth Present would otherwise always sample the same rows.
+static inline unsigned
+ElishGdiNextPhase(unsigned &phase)
+{
+   return phase++ & 7u;
+}
+
+// Measure from completion so a slow upload cannot alone trigger the next scan.
+static inline bool
+ElishGdiAfterPause(int64_t now, int64_t lastCompletion)
+{
+   return lastCompletion > 0 && now >= lastCompletion &&
+          now - lastCompletion >= 100000000LL;
+}
 
 // Retry a persistently inaccessible surface at most once every 8 presents.
 // Unsigned subtraction also works when present_serial wraps.

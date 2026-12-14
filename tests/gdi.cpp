@@ -2,6 +2,20 @@
 #include <cassert>
 #include <climits>
 int main() {
+   unsigned phase = 0, before = 0, after = 0;
+   for (unsigned serial = 8; serial <= 64; serial += 8) {
+      before |= 1u << (serial & 7u);
+      after |= 1u << ElishGdiNextPhase(phase);
+   }
+   assert(before == 1 && after == 255);
+   phase = UINT_MAX;
+   assert(ElishGdiNextPhase(phase) == 7);
+   assert(ElishGdiNextPhase(phase) == 0);
+   assert(!ElishGdiAfterPause(200000000, 0));
+   assert(!ElishGdiAfterPause(10, 11));
+   assert(!ElishGdiAfterPause(100000000, 1));
+   assert(ElishGdiAfterPause(100000001, 1));
+   assert(!ElishGdiAfterPause(200000000, 192000000));
    assert(!ElishGdiShouldRefresh(1, 1, 0));
    assert(ElishGdiShouldRefresh(2, 1, 7));
    assert(!ElishGdiShouldRefresh(8, 1, 8));
