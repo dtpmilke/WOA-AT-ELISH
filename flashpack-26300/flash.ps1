@@ -29,6 +29,20 @@ if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 foreach ($p in $Adb, $Fb, $Uefi, $Ums, $Repo, "$Repo\Install\install-all.ps1", "$Repo\Install\tools\elish_ca.reg", "$Repo\Install\tools\unattend.xml") { if (-not (Test-Path -LiteralPath $p)) { Fail "刷机包不完整，缺少 $p" } }
 L "elish 一键刷机 $Stamp  日志：$Log" 'Cyan'
 
+function Get-ElishTouchFiles($Repo) {
+    $dir = "$Repo\Platform\Drivers\06_elish-touch"
+    $fw = "$Repo\Platform\Extensions\Firmware\System32_drivers"
+    $files = @("$dir\elish-touch.inf", "$dir\elish-touch.sys", "$dir\elish-touch.cat",
+               "$fw\novatek_nt36523_fw01.bin", "$fw\novatek_nt36523_fw02.bin")
+    foreach ($file in $files) {
+        if (!(Test-Path -LiteralPath $file -PathType Leaf) -or !(Get-Item -LiteralPath $file).Length) {
+            throw "Missing or empty touch component: $file"
+        }
+    }
+    return $files
+}
+try { $touch = Get-ElishTouchFiles $Repo } catch { Fail $_.Exception.Message }
+
 # ---------- 1. Win11 镜像 ----------
 $img = Get-ChildItem -LiteralPath $WinIn -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.iso', '.wim', '.esd' } | Sort-Object Length -Descending | Select-Object -First 1
 if (-not $img) { Fail "「把Win11放这里」文件夹里没有 .iso / .wim / .esd。请放入 Windows 11 ARM64 镜像后再运行。" }
@@ -90,10 +104,14 @@ for ($i = 0; $i -lt 60 -and -not $disk; $i++) {
     foreach ($d in Get-Disk | Where-Object BusType -eq 'USB') {
         $pp = Get-Partition -DiskNumber $d.Number -ErrorAction SilentlyContinue
         $we = $pp | Where-Object Offset -eq $parts.win.Offset; $ee = $pp | Where-Object Offset -eq $parts.esp.Offset
-        if ($we -and $ee) { $disk = $d; $winP = $we; $espP = $ee }
+        if ($we -and $ee) {
+            if ($disk) { Fail 'Multiple USB disks match the tablet partitions' }
+            $disk = $d; $winP = $we; $espP = $ee
+        }
     }
 }
 if (-not $disk) { Fail '电脑上没有出现平板的磁盘。长按电源键重启平板后再试一次（这一步什么都还没写）。' }
+if ($disk.IsBoot -or $disk.IsSystem -or $winP.Size -ne $parts.win.Size -or $espP.Size -ne $parts.esp.Size) { Fail 'Unsafe disk or partition size mismatch' }
 if ($disk.IsReadOnly) { Fail '平板磁盘是只读的，停止。长按电源键重启平板。' }
 L "平板磁盘：#$($disk.Number) $($disk.FriendlyName)，win = 分区 $($winP.PartitionNumber)，esp = 分区 $($espP.PartitionNumber)"
 function Get-FreeLetter { foreach ($c in 'WVUTRQPONMLKJ'.ToCharArray()) { if (-not (Test-Path "${c}:\")) { return "$c" } }; throw '没有空闲盘符' }
@@ -104,11 +122,20 @@ $SL = Get-FreeLetter
 Start-Sleep 3
 if (-not (Test-Path "${SL}:\")) { Fail "esp 分区挂载失败（${SL}:）。长按电源键重启平板。" }
 L "win -> ${WL}:  esp -> ${SL}:"
+function Assert-ElishLetter($Letter, $Expected) {
+    $actual = Get-Partition -DriveLetter $Letter -ErrorAction Stop
+    if ($actual.DiskNumber -ne $Expected.DiskNumber -or $actual.PartitionNumber -ne $Expected.PartitionNumber -or
+        $actual.Guid -ne $Expected.Guid -or $actual.IsBoot -or $actual.IsSystem) { throw "Unexpected volume $Letter" }
+}
+Assert-ElishLetter $WL $winP
+Assert-ElishLetter $SL $espP
 
 # ---------- 4. 备份 ESP + 格式化 + 写入 Win11 ----------
 $Bak = Join-Path $Pack "backup\esp-$Stamp"; New-Item -ItemType Directory -Force $Bak | Out-Null
 robocopy "${SL}:\" $Bak /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+if ($LASTEXITCODE -ge 8) { Fail 'ESP backup failed' }
 L "ESP 已备份到 $Bak"
+Assert-ElishLetter $WL $winP
 L '格式化 win 分区（NTFS）'
 Format-Volume -DriveLetter $WL -FileSystem NTFS -NewFileSystemLabel Windows -Force -Confirm:$false | Out-Null
 $W = "${WL}:"
@@ -121,12 +148,19 @@ try {
 L 'Win11 写入完成' 'Green'
 
 # ---------- 5. 驱动 / 固件 / 仓库 / 首次登录自动安装 ----------
-foreach ($drv in "$Repo\Platform\Kona", "$Repo\Platform\Drivers\01_elish-pep", "$Repo\Platform\Drivers\13_elish-usb-inbox", "$Repo\Platform\Drivers\14_elish-null") {
+if (!(Test-Path "$W\Windows\INF\MsHidKmdf.inf")) { Fail 'Missing Windows HID component MsHidKmdf.inf' }
+foreach ($drv in "$Repo\Platform\Kona", "$Repo\Platform\Drivers\01_elish-pep", "$Repo\Platform\Drivers\13_elish-usb-inbox", "$Repo\Platform\Drivers\14_elish-null", "$Repo\Platform\Drivers\06_elish-touch") {
     if (-not (Test-Path $drv)) { L "  跳过（不存在）$drv" 'Yellow'; continue }
     $o = & { $ErrorActionPreference = 'Continue'; dism /English /Image:"$W\" /Add-Driver /Driver:"$drv" /Recurse /ForceUnsigned 2>&1 }; $rc = $LASTEXITCODE
     L "  注入驱动 $(Split-Path $drv -Leaf)：rc $rc"
+    if ($rc -notin 0,3010) { Fail "DISM failed for $drv (exit $rc)" }
 }
 robocopy "$Repo\Platform\Extensions\Firmware\System32_drivers" "$W\Windows\System32\drivers" /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP /XF README.md | Out-Null; L "  固件 rc $LASTEXITCODE"
+if ($LASTEXITCODE -ge 8) { Fail 'Firmware copy failed' }
+foreach ($src in $touch[3..4]) {
+    $dst = Join-Path "$W\Windows\System32\drivers" (Split-Path $src -Leaf)
+    if ((Get-FileHash -LiteralPath $src).Hash -ne (Get-FileHash -LiteralPath $dst).Hash) { Fail "Bad firmware: $dst" }
+}
 New-Item -ItemType Directory -Force "$W\Windows\Panther" | Out-Null
 Copy-Item "$Repo\Install\tools\unattend.xml" "$W\Windows\Panther\unattend.xml" -Force
 robocopy "$Repo" "$W\windows_oem_xiaomi_elish" /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null; L "  仓库复制 rc $LASTEXITCODE"
@@ -169,10 +203,8 @@ if ($rc -ne 0) {
 }
 $bcd = "${SL}:\EFI\Microsoft\Boot\BCD"
 if (-not (Test-Path $bcd)) { Fail "bcdboot 没有生成 BCD。Win11 已写入，但启动文件没写好；ESP 备份在 $Bak。" }
-foreach ($a in '/set {bootmgr} displayorder {default}', '/set {bootmgr} displaybootmenu no', '/timeout 0', '/set {default} testsigning on',
-               '/set {default} nointegritychecks on', '/set {default} bootstatuspolicy ignoreallfailures', '/set {default} recoveryenabled no') {
-    N "$env:SystemRoot\System32\bcdedit.exe" "/store `"$bcd`" $a" | Out-Null
-}
+& "$env:SystemRoot\System32\bcdedit.exe" /store $bcd /set '{default}' testsigning on
+if ($LASTEXITCODE -ne 0) { Fail 'Cannot enable test signing on target' }
 "select disk $($disk.Number)`nselect partition $($espP.PartitionNumber)`nremove letter=$SL noerr`nselect partition $($winP.PartitionNumber)`nremove letter=$WL noerr" | Out-File "$env:TEMP\elish-dp3.txt" -Encoding ascii
 diskpart /s "$env:TEMP\elish-dp3.txt" | Out-Null
 L '写入全部完成' 'Green'
