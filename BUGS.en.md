@@ -4,6 +4,14 @@
 
 [Instructions](README.en.md)
 
+<a id="tsens-elish"></a>
+
+## Battery and GPU temperature
+
+On 23 November 2026, the earlier Windows installation reported 25 valid readings via `elishtsens`. GPU channels `gpuss-0` and `gpuss-1` read 37.6 and 40.5 °C. The 48.4 °C `ThermTmax` value covered CPU clusters.
+
+On 15 December, Boot 29 lacked the `elishtsens` service and Windows exposed no thermal zone readings. Three PM8150B `BatteryTemperature` queries returned 304.5 K (about 31.4 °C). CPU and GPU temperatures were unavailable. Evaluate monitoring with `ThermCtl=0` first. The older clock control mode may conflict with [elishclk](elish-clk/clk.c).
+
 <a id="gpu-20261215"></a>
 
 ## Graphics verification on elish · 15 December 2026
