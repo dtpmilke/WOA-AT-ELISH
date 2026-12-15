@@ -277,6 +277,8 @@ SetShaderResources(mesa_shader_stage shader_type,                  // IN
    for (UINT i = 0; i < NumViews; i++) {
       struct pipe_sampler_view *sampler_view =
             CastPipeShaderResourceView(phShaderResourceViews[i]);
+      if (shader_type == MESA_SHADER_FRAGMENT && Offset + i < PIPE_MAX_SAMPLERS)
+         pDevice->gdi_ps[Offset + i] = sampler_view ? sampler_view->texture : NULL;
       if (sampler_view && pDevice->ngdi)   /* elish D1b-4i: GDI surface mirrors */
          ElishGdiRefreshTexture(pDevice, sampler_view->texture);
       if (sampler_view)                    /* elish D1b-6c: stale swap-chain buffer read */
@@ -630,10 +632,21 @@ DestroySampler(D3D10DDI_HDEVICE hDevice,     // IN
 {
    LOG_ENTRYPOINT();
 
-   struct pipe_context *pipe = CastPipeContext(hDevice);
+   Device *pDevice = CastDevice(hDevice);
+   struct pipe_context *pipe = pDevice->pipe;
    SamplerState *pSamplerState = CastSamplerState(hSampler);
+   void *handle = pSamplerState->handle;
 
-   pipe->delete_sampler_state(pipe, pSamplerState->handle);
+   if (handle) {
+      for (unsigned s = 0; s < MESA_SHADER_STAGES; ++s) {
+         for (unsigned i = 0; i < PIPE_MAX_SAMPLERS; ++i) {
+            if (pDevice->samplers[s][i] == handle)
+               pDevice->samplers[s][i] = NULL;
+         }
+      }
+      pipe->delete_sampler_state(pipe, handle);
+      pSamplerState->handle = NULL;
+   }
 }
 
 
@@ -1480,9 +1493,21 @@ DestroyShaderResourceView(D3D10DDI_HDEVICE hDevice,                           //
 
    Device *pDevice = CastDevice(hDevice);
    struct pipe_context *pipe = pDevice->pipe;
+   struct pipe_sampler_view *handle = pSRView->handle;
 
-   pipe->sampler_view_release(pipe, pSRView->handle);
-   pSRView->handle = NULL;
+   if (handle) {
+      for (unsigned s = 0; s < MESA_SHADER_STAGES; ++s) {
+         for (unsigned i = 0; i < PIPE_MAX_SHADER_SAMPLER_VIEWS; ++i) {
+            if (pDevice->sampler_views[s][i] == handle) {
+               pDevice->sampler_views[s][i] = NULL;
+               if (s == MESA_SHADER_FRAGMENT && i < PIPE_MAX_SAMPLERS)
+                  pDevice->gdi_ps[i] = NULL;
+            }
+         }
+      }
+      pipe->sampler_view_release(pipe, handle);
+      pSRView->handle = NULL;
+   }
 }
 
 

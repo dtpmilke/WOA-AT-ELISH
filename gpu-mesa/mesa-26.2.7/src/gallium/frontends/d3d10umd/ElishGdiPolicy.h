@@ -2,6 +2,37 @@
 #pragma once
 #include <stdint.h>
 
+// D3D can retain a PS binding across Present. The normal bind path still
+// handles new views later in the frame. ElishGdiRefresh deduplicates locks.
+template<class DeviceT, class Visit>
+static inline void
+ElishRefreshRetainedViews(DeviceT *dev, Visit visit)
+{
+   if (!dev->ngdi || (dev->gdi_draw_valid && dev->gdi_draw_serial == dev->present_serial))
+      return;
+   dev->gdi_draw_serial = dev->present_serial;
+   dev->gdi_draw_valid = true;
+   for (auto *texture : dev->gdi_ps)
+      if (texture)
+         visit(dev, texture);
+}
+
+// A recycled pipe_resource address must not inherit a clean scanout range
+// or a binding belonging to the previous allocation.
+template<class DeviceT, class TextureT>
+static inline void
+ElishForgetTexture(DeviceT *dev, TextureT *texture)
+{
+   if (!texture)
+      return;
+   for (auto &bound : dev->gdi_ps)
+      if (bound == texture)
+         bound = nullptr;
+   for (auto &entry : dev->edirty)
+      if (entry.res == texture)
+         entry = {};
+}
+
 // Keep the sampling phase local to the mirror. A surface bound every
 // eighth Present would otherwise always sample the same rows.
 static inline unsigned

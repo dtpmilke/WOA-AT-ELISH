@@ -1434,7 +1434,7 @@ ElishGdiDump(const uint8_t *base, unsigned W, unsigned H, unsigned pitch, unsign
 }
 
 void
-ElishGdiRefresh(Device *pDevice, Resource *pResource)
+ElishGdiRefresh(Device *pDevice, Resource *pResource, bool shaderRead)
 {
    if (!pResource || !pResource->hGdiAlloc || !pResource->resource || pResource->gdiDirect)
       return;
@@ -1512,7 +1512,9 @@ ElishGdiRefresh(Device *pDevice, Resource *pResource)
        * Full-check frames (D1b-5b diagnostics) compare everything and count changed rows outside
        * the range the sampled mode would have rescanned. */
       const bool full = pDevice->gdi_full_serial && pDevice->present_serial == pDevice->gdi_full_serial;
-      const bool exact = ElishGdiCompareAll(pDevice->gdi_exact, W, H, recovering) ||
+      // A shader view may get just one draw for a one-row edit. Comparing
+      // one row in eight would leave that edit invisible until another draw.
+      const bool exact = shaderRead || ElishGdiCompareAll(pDevice->gdi_exact, W, H, recovering) ||
                          ElishGdiAfterPause(t0, pResource->gdiLastCompletionNs);
       unsigned lo = 0, hi = H;            /* rows compared exactly */
       unsigned slo = H, shi = 0;          /* the sampled mode's rescan range (for the statistics) */
@@ -1659,6 +1661,7 @@ ElishDirtyGet(Device *pDevice, struct pipe_resource *res, int *y0, int *y1)
 void
 ElishDirtyDraw(Device *pDevice)
 {
+   ElishRefreshRetainedViews(pDevice, ElishGdiRefreshTexture);
    int y0, y1;
    if (pDevice->rs_scissor) {
       y0 = pDevice->sc_y0;
@@ -1678,7 +1681,7 @@ ElishGdiRefreshTexture(Device *pDevice, struct pipe_resource *texture)
       return;
    for (unsigned i = 0; i < pDevice->ngdi; i++) {
       if (pDevice->gdi[i]->resource == texture) {
-         ElishGdiRefresh(pDevice, pDevice->gdi[i]);
+         ElishGdiRefresh(pDevice, pDevice->gdi[i], true);
          return;
       }
    }
@@ -1801,6 +1804,7 @@ DestroyResource(D3D10DDI_HDEVICE hDevice,       // IN
    struct pipe_context *pipe = CastPipeContext(hDevice);
    Resource *pResource = CastResource(hResource);
    ElishStaleForget(pResource->resource);   /* elish D1b-6c */
+   ElishForgetTexture(CastDevice(hDevice), pResource->resource);
 
    if (pResource->so_target) {
       pipe_so_target_reference(&pResource->so_target, NULL);

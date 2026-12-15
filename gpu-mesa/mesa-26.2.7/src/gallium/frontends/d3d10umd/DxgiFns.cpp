@@ -167,57 +167,72 @@ ElishRotUpdate(struct pipe_resource *res)
 }
 
 /* the frame fits the framebuffer as it is, or rotated on the GPU */
+#include "ElishFlipRecovery.h"
 static inline bool
 ElishFbFits(struct pipe_resource *src)
 {
-   if (src->width0 == g_fbw && src->height0 == g_fbh) {
-      /* R7: a portrait frame is always pre-rotated by dwm (NONPREROTATED primaries are refused) */
-      g_rot_eff = 1;
-      return g_rot_eff == 1 || g_rot_state >= 0;
-   }
-   return ElishRotSwaps(g_rot_eff) && g_rot_state >= 0 && src->width0 == g_fbh && src->height0 == g_fbw;
+   return ElishFbDimsFit(src->width0, src->height0, g_fbw, g_fbh,
+                         g_rot_eff, g_rot_state, &g_rot_eff);
 }
 
 static bool
 ElishFbTexReady(struct pipe_screen *screen, struct pipe_resource *src)
 {
+   if (!src || src->target != PIPE_TEXTURE_2D || src->nr_samples > 1)
+      return false;
    if (g_fbtex_state < 0)
       return false;
    if (g_fbtex_state > 0)
-      return screen == g_fbscreen && ElishFbFits(src) &&
-             src->target == PIPE_TEXTURE_2D && src->nr_samples <= 1;
+      return screen == g_fbscreen && ElishFbFits(src);
    if (ElishScreenIsSoft(screen))
       return false;              /* softpipe: not marked, the GPU device comes later */
+
+   static bool fbinfo_ready;
+   static struct elish_escape_fbinfo fbinfo;
+   if (!fbinfo_ready) {
+      static int off = -1;
+      if (off < 0) {
+         char v[4];
+         off = GetEnvironmentVariableA("ELISH_NO_FBBLIT", v, sizeof v) ? 1 : 0;
+      }
+      if (off) {
+         g_fbtex_state = -1;
+         ElishFbLog("elishumd: fbblit: off (ELISH_NO_FBBLIT)");
+         return false;
+      }
+      HMODULE tu = GetModuleHandleA("vulkan_freedreno.dll");
+      if (tu) {
+         g_fbreq = (volatile LONG *)GetProcAddress(tu, "elish_fb_bo_request");
+         g_fbclaimed = (volatile LONG *)GetProcAddress(tu, "elish_fb_bo_claimed");
+      }
+      if (!g_fbreq || !g_fbclaimed) {
+         g_fbtex_state = -1;
+         ElishFbLog("elishumd: fbblit: turnip has no framebuffer window support (module %p) - CPU present", (void *)tu);
+         return false;
+      }
+      memset(&fbinfo, 0, sizeof fbinfo);
+      fbinfo.magic = ELISH_ESCAPE_FBINFO_MAGIC;
+      LONG st = ElishKmdEscape(&fbinfo, sizeof fbinfo);
+      if (st != 0 || fbinfo.version != 1 || fbinfo.gpu_va == 0 || fbinfo.width == 0 || fbinfo.height == 0 ||
+          fbinfo.pitch < fbinfo.width * 4 || fbinfo.size < (unsigned long long)fbinfo.pitch * fbinfo.height ||
+          fbinfo.size > 0x7FFFFFFF || fbinfo.format != 21 /* D3DDDIFMT_A8R8G8B8 */) {
+         g_fbtex_state = -1;
+         ElishFbLog("elishumd: fbblit: KMD has no framebuffer window (escape 0x%08lx version %u) - CPU present",
+                    (unsigned long)st, fbinfo.version);
+         return false;
+      }
+      g_fbw = fbinfo.width;
+      g_fbh = fbinfo.height;
+      fbinfo_ready = true;
+   }
+
+   /* Only claim g_fbscreen once we see a primary-sized surface, so a secondary screen presenting
+    * e.g. 1024x1024 never steals fbblit from DWM's 1600x2560 output swap chain. */
+   if (!ElishFbFits(src))
+      return false;
+
    g_fbtex_state = -1;
-   static int off = -1;
-   if (off < 0) {
-      char v[4];
-      off = GetEnvironmentVariableA("ELISH_NO_FBBLIT", v, sizeof v) ? 1 : 0;
-   }
-   if (off) {
-      ElishFbLog("elishumd: fbblit: off (ELISH_NO_FBBLIT)");
-      return false;
-   }
-   HMODULE tu = GetModuleHandleA("vulkan_freedreno.dll");
-   if (tu) {
-      g_fbreq = (volatile LONG *)GetProcAddress(tu, "elish_fb_bo_request");
-      g_fbclaimed = (volatile LONG *)GetProcAddress(tu, "elish_fb_bo_claimed");
-   }
-   if (!g_fbreq || !g_fbclaimed) {
-      ElishFbLog("elishumd: fbblit: turnip has no framebuffer window support (module %p) - CPU present", (void *)tu);
-      return false;
-   }
-   struct elish_escape_fbinfo q;
-   memset(&q, 0, sizeof q);
-   q.magic = ELISH_ESCAPE_FBINFO_MAGIC;
-   LONG st = ElishKmdEscape(&q, sizeof q);
-   if (st != 0 || q.version != 1 || q.gpu_va == 0 || q.width == 0 || q.height == 0 ||
-       q.pitch < q.width * 4 || q.size < (unsigned long long)q.pitch * q.height || q.size > 0x7FFFFFFF ||
-       q.format != 21 /* D3DDDIFMT_A8R8G8B8 */) {
-      ElishFbLog("elishumd: fbblit: KMD has no framebuffer window (escape 0x%08lx version %u) - CPU present",
-                 (unsigned long)st, q.version);
-      return false;
-   }
+   const struct elish_escape_fbinfo q = fbinfo;
    /* A few rows taller than the screen (still inside the 16 MiB window; the extra rows are never
     * written): a size no other resource has, so zink's buffer cache cannot hand back an old
     * allocation instead of asking turnip, and DWM's own 1600x2560 buffers never match the request. */
@@ -896,13 +911,13 @@ ElishFwIdle(void)
       ElishFbLog("elishumd: F1 async flip: worker %s (err %ld) - synchronous flips from now on",
                  stuck ? "stuck 2 s" : "failed", (long)g_fw_err);
       g_fw = -1;
-      return !stuck;            /* stuck: a late flip may still come - leave double buffering */
+      return ElishFwIdleOk(stuck, g_fw_err);
    }
    return true;
 }
 
-/* the frame -> the back buffer, then flip.  false = double buffering failed (caller blits buffer 0) */
-static bool
+/* the frame -> the back buffer, then flip.  ELISH_DB_TRANSIENT defers without disabling double buffering. */
+static ElishDbResult
 ElishDbPresent(struct pipe_context *pipe, struct pipe_resource *res)
 {
    struct pipe_screen *screen = pipe->screen;
@@ -912,9 +927,10 @@ ElishDbPresent(struct pipe_context *pipe, struct pipe_resource *res)
       g_fw = ElishFwInit(screen) ? 1 : -1;
    /* F1: the previous frame's flip must have been issued before we look at the latch */
    if (!ElishFwIdle())
-      return false;
+      return ElishDbClassify(false, 0, true, 0);
    /* 1. the last flip must have latched: until then the back buffer is still on screen */
-   LONG st = ElishFlipEscape(ELISH_FLIP_WAIT, 0, &f);
+   // WAIT(0) counts a normal pending flip as a timeout in EgFlipWait.
+   LONG st = ElishFlipEscape(ELISH_FLIP_QUERY, 0, &f);
    if (st == 0 && f.pending) {
       g_db_waits++;
       struct elish_escape_scanpos q;
@@ -926,9 +942,11 @@ ElishDbPresent(struct pipe_context *pipe, struct pipe_resource *res)
       st = ElishFlipEscape(ELISH_FLIP_WAIT, 20000, &f);
    }
    if (st != 0)
-      return false;
-   if (f.waited_us == ~0u)
+      return ElishDbClassify(true, st, true, 0);
+   if (!ElishLatched(f)) {
       g_db_timeouts++;
+      return ElishDbClassify(true, 0, false, 0);
+   }
    /* elish R2: the KMD flips back to buffer 0 by itself for CPU presents - its front is the truth */
    if (f.front <= 1u)
       g_front = f.front;
@@ -938,15 +956,15 @@ ElishDbPresent(struct pipe_context *pipe, struct pipe_resource *res)
    if (g_rot_eff != 1) {
       /* elish R2: rotated draw into the back buffer (waits for the GPU itself) */
       if (!ElishRotDraw(pipe, res, back ? g_fbtex1 : g_fbtex))
-         return true;             /* frame dropped; the next one takes the CPU path (KMD rotates) */
+         return ELISH_DB_OK;             /* frame dropped; the next one takes the CPU path (KMD rotates) */
       st = ElishFlipEscape(back, 0, &f);
       if (st != 0)
-         return false;
+         return ElishDbClassify(true, 0, true, st);
       g_front = back;
       g_db_frames++;
       g_db_wait_ms += t1 - t0;
       g_db_blit_ms += ElishNowMs() - t1;
-      return true;
+      return ELISH_DB_OK;
    }
    struct pipe_blit_info b;
    memset(&b, 0, sizeof b);
@@ -971,7 +989,7 @@ ElishDbPresent(struct pipe_context *pipe, struct pipe_resource *res)
       g_db_frames++;
       g_db_wait_ms += t1 - t0;
       g_db_blit_ms += ElishNowMs() - t1;
-      return true;
+      return ELISH_DB_OK;
    }
    if (fence) {
       screen->fence_finish(screen, NULL, fence, OS_TIMEOUT_INFINITE);
@@ -981,30 +999,20 @@ ElishDbPresent(struct pipe_context *pipe, struct pipe_resource *res)
    /* 3. show it */
    st = ElishFlipEscape(back, 0, &f);
    if (st != 0)
-      return false;
+      return ElishDbClassify(true, 0, true, st);
    g_front = back;
    g_db_frames++;
    g_db_wait_ms += t1 - t0;
    g_db_blit_ms += t2 - t1;
-   return true;
+   return ELISH_DB_OK;
 }
 
 /* double buffering failed: back to buffer 0 (the KMD flips back itself for CPU writes) */
 static void
 ElishDbOff(const char *why)
 {
-   ElishFwIdle();               /* F1: no late flip from the worker after this */
    ElishFbLog("elishumd: doublebuf: %s - single buffer from now on", why);
    g_db = -1;
-   if (g_front != 0) {
-      struct elish_escape_flip f;
-      if (ElishFlipEscape(0, 0, &f) == 0) {
-         ElishFlipEscape(ELISH_FLIP_WAIT, 20000, &f);
-         g_front = 0;
-      } else {
-         g_fbtex_state = -1;     /* buffer 0 may not be on screen: use the CPU present (flips back) */
-      }
-   }
 }
 
 /* elish D1b-6c: stale swap-chain buffers (copy of the newest frame pending), see _RotateResourceIdentities */
@@ -1327,8 +1335,8 @@ ElishPresentToFb(struct pipe_context *pipe, struct pipe_resource *res, int y0, i
     * stayed stale forever). */
    ElishRotUpdate(res);              /* elish R2: committed rotation (escape "EROT") */
    const bool fbblit = ElishFbTexReady(pipe->screen, res);
-   if (!fbblit)
-      ElishFwIdle();               /* F1: the CPU path writes buffer 0 - the worker's flip must be out */
+   if (!fbblit && (!ElishFwIdle() || InterlockedCompareExchange(&g_fw_busy, 0, 0)))
+      return false;
    if (!fbblit)
       g_rot_eff = 1;                 /* CPU path: the KMD rotates */
    /* D1b-5a: safety refresh every 20th frame (was 60: ~1.5 s of stale rows the user noticed) */
@@ -1347,17 +1355,36 @@ ElishPresentToFb(struct pipe_context *pipe, struct pipe_resource *res, int y0, i
    if (fbblit) {
       const double b0 = ElishNowMs();
       /* D1b-6b: double buffering first */
-      if (g_db == 0)
-         g_db = ElishDbInit(pipe->screen) ? 1 : -1;
-      bool shown = false;
-      if (g_db > 0) {
-         shown = ElishDbPresent(pipe, res);
-         if (!shown)
-            ElishDbOff("flip escape failed");
+      if (g_db == 0) {
+         if (ElishDbInit(pipe->screen))
+            g_db = 1;
+         else
+            ElishDbOff("initialization unavailable");
       }
+      ElishDbResult dbRes = ELISH_DB_DISABLE;
+      if (g_db > 0) {
+         dbRes = ElishDbPresent(pipe, res);
+         if (dbRes == ELISH_DB_DISABLE) {
+            ElishDbOff("flip or latch failed");
+         } else if (dbRes == ELISH_DB_TRANSIENT) {
+            static unsigned transient_logs;
+            if (++transient_logs <= 4)
+               ElishFbLog("elishumd: doublebuf: latch timeout (panel sleep?), deferring without disabling doublebuf");
+         }
+      }
+      bool shown = (dbRes == ELISH_DB_OK);
       if (!shown) {
-         if (g_fbtex_state <= 0)
-            return false;        /* buffer 0 not on screen: the next present takes the CPU path */
+         // A previous DWM instance or a late worker may have selected buffer 1.
+         // Never trust the process-local g_front after switching modes.
+         if (InterlockedCompareExchange(&g_fw_busy, 0, 0))
+            return false;
+         if (!ElishRecoverFront0<elish_escape_flip>(ELISH_FLIP_WAIT, ElishFlipEscape)) {
+            static unsigned failures;
+            if (++failures <= 4)
+               ElishFbLog("elishumd: buffer 0 not confirmed, deferring full frame");
+            return false;
+         }
+         g_front = 0;
          ElishFbBlit(pipe, res, y0, y1);
       }
       const double b1 = ElishNowMs();

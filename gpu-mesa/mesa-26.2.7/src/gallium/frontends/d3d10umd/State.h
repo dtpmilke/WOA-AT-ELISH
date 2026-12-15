@@ -161,6 +161,10 @@ struct Device
    struct Resource *gdi[ELISH_MAX_GDI];
    unsigned ngdi;
    unsigned present_serial;
+   /* Non-owning PS bindings. Never dereference these without a live GDI match. */
+   struct pipe_resource *gdi_ps[PIPE_MAX_SAMPLERS];
+   unsigned gdi_draw_serial;
+   bool gdi_draw_valid;
    /* elish D1b-4j: GDI refresh cost since the last report (logged every 200 frames) */
    double gdi_ms;
    unsigned gdi_checks, gdi_rows;
@@ -326,7 +330,7 @@ extern ULONGLONG g_elish_dump_trigger_ms;
 void ElishStaleForget(struct pipe_resource *res);
 
 /* elish D1b-4i: refresh a GDI-surface mirror (Resource.cpp); cheap no-op for other resources */
-void ElishGdiRefresh(struct Device *pDevice, struct Resource *pResource);
+void ElishGdiRefresh(struct Device *pDevice, struct Resource *pResource, bool shaderRead = false);
 void ElishGdiRefreshTexture(struct Device *pDevice, struct pipe_resource *texture);
 
 
