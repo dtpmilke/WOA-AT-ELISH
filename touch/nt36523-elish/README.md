@@ -1,13 +1,7 @@
-# Novatek nt36523 Controller Driver for Windows
-In this repository you can find the nt36523 controller driver for Windows (KMDF).
-This driver only works with nt36523 controller found in Xiaomi Pad 5. For now, it only works with 1600x2560 resolution.
+# Драйвер сенсорного контроллера Novatek NT36523 для Windows
 
-This repository has been forked from https://github.com/theR4K/SynapticsTouch for the base and modified to work with Focal Tech digitizers, and again it was forked from https://github.com/gus33000/FocalTechTouch.
-Rest of the README is from the original fork. 
+[Русский](README.md) · [English](README.en.md) · [中文](README.zh.md)
 
-## Disclaimer
-This driver is not finished.
-It contains debug code and might be missing comments as well.
-Tracing has been replaced with KdPrintEx for various reason making development easier on some versions of Windows.
+Драйвер KMDF рассчитан на контроллер NT36523 в Xiaomi Pad 5 и поддерживает только разрешение 1600×2560. В основе лежат [SynapticsTouch](https://github.com/theR4K/SynapticsTouch) и его адаптация [FocalTechTouch](https://github.com/gus33000/FocalTechTouch).
 
-Have fun =)
+Разработка не завершена. В коде остались отладочные участки, местами отсутствуют комментарии. Для отладки в разных версиях Windows вместо трассировки используется KdPrintEx.

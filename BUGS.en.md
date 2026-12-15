@@ -1,6 +1,33 @@
 # Bug list
 
-[中文](BUGS.md) | English | [Русский](BUGS.ru.md)
+[Русский](BUGS.md) · [English](BUGS.en.md) · [中文](BUGS.zh.md)
+
+[Instructions](README.en.md)
+
+<a id="gpu-20261215"></a>
+
+## Graphics verification on elish · 15 December 2026
+
+- **Brightness.** Changing Windows brightness from 75 to 40 and back to 75 percent changed the KTZ8866 level from 1154 to 334 and back to 1154.
+- **Quick Settings.** Boot 23 restored the opacity of six faint icons by expanding one coverage bit on R16_UINT with ForcedSampleCount=16. This approximation leaves true multisampling and the 4× path unverified.
+- **Acrylic.** With transparency enabled on Boot 23, resizing produced a black square containing noise in the physical corner of the panel. DWM sent a 1024×1024 surface through CPU scanout. Since Boot 24 the driver skips direct display of intermediate surfaces when panel dimensions are known. Visual inspection confirmed the square disappeared with transparency on.
+
+### 19. Resize latency remains an open issue
+
+Boot 25 checks large GDI surfaces concurrently in blocks of 16 rows. Shader reads still check every row. One run per build on the same 2560×1600 tablet at 120 Hz measured resize, repaint and DwmFlush for 80 width, 80 height and 80 two-axis steps.
+
+Mean step time fell by 18.3%. Height-only p95 rose from 50.72 to 60.15 ms. Both runs had 18 steps over 50 ms. Background, border and one-pixel line draw/erase checks passed. No artifacts were seen on the panel on Boot 25. Task Manager averaged 90.97 ms over 240 steps on Boot 25 only. No Boot 24 Task Manager baseline exists. Earlier figures in item 19 cover a different workload.
+
+| UMD | №24 · D1C11E8D | №25 · CD40E32D |
+|---|---:|---:|
+| Width · ms | 34.19 | 28.90 |
+| Height · ms | 36.13 | 29.59 |
+| Width + Height · ms | 37.75 | 29.79 |
+| Mean · ms | 36.02 | 29.43 |
+| P50 · ms | 33.08 | 25.45 |
+| P95 · ms | 65.25 | 60.15 |
+
+---
 
 This list has two parts: **fixed issues** and **open / known issues**, grouped by module. Version numbers in parentheses match the author's development log.
 
@@ -154,7 +181,7 @@ It finally got stuck on clock init and whole-system freezes, so we wrote our own
 16. **No 32-bit programs**: there is no x86 user-mode driver.
 17. **Vulkan programs that go through System32\vulkan-1.dll do not get the GPU**: that loader is ARM64 only; it needs an ARM64X forwarder.
 18. turnip still needs `TU_DEBUG=sysmem,noubwc,nolrz`: GMEM, UBWC and LRZ are all off, so performance is not fully used.
-19. Fixed per-frame cost: about 3.7 ms for the GDI mirror, and about 4.2 ms for the full-screen blit plus wait.
+19. Historical per-frame cost ([new measurements](#gpu-20261215)) — about 3.7 ms for the GDI mirror, and about 4.2 ms for the full-screen blit plus wait.
 20. The GPU driver was developed only on Windows 11 22621 and depends on internal details of its dxgkrnl. (The 26300 setup now works as well; see the top section.)
 
 ### GPU driver install package

@@ -1,20 +1,24 @@
-﻿# UMD build/test helpers (copied from work/tasks/elish-1213-branch)
-- build_diag.py: builds ARM64 elishumd.dll; copies fork files (incl. ShaderTGSI.c, Shader.cpp) over the base tree. A file missing from its copy list silently stays unpatched (this hid the clip-distance fix once).
-- tess12.py: patches tgsi_to_nir.c (HS/DS, clip dist, SAMPLEMASK input).
+# Сборка и проверка графического драйвера UMD
 
-For Quick Settings coverage, keep build_diag.py and lower9.py together in the build workspace. Copy test_fsc.py and mock.cpp.in to a scratch directory. Invoke the test by path from the build workspace after build_diag.py. It requires the existing x64-tess build, clang++ and llvm-mingw.
+[Русский](README.md) · [English](README.en.md) · [中文](README.zh.md)
 
-The shader variant expands the center sample to 4 or 16 bits for a single R16_UINT target without depth or MSAA when the pixel shader reads coverage and the rasterizer forces that count. It approximates solid fill and cannot recover subpixel edges. Check the runtime log for R16 coverage forced=4 or 16 with expanded=1. A mock trace alone does not demonstrate runtime selection.
+Скрипты зависят от локального рабочего каталога `C:\elish-pc\work\tasks\elish-1213-branch`. Для сборки также нужны базовое дерево Mesa, инструменты и файлы из соседних каталогов. Одного клона недостаточно.
 
-### Acrylic resize validation on elish
+- `build_diag.py` переносит выбранные файлы поверх базового дерева и собирает ARM64 elishumd.dll. Проверяйте список копирования и результат в mesa-diag. Отсутствие ShaderTGSI.c в списке однажды скрыло исправление clip distance.
+- Держите `lower9.py` рядом с `build_diag.py`. Скрипт `tess12.py` меняет tgsi_to_nir.c для HS/DS, clip distance и SAMPLEMASK.
+- `test_*.py` и `check-arm.py` работают на ПК. Для проверки покрытия скопируйте `test_fsc.py` и `mock.cpp.in` в отдельную папку и вызовите тест по пути из каталога сборки после build_diag.py. Нужны x64-tess, clang++ и llvm-mingw. В `dump_d2d_tgsi.py` и `scan_d2d.py` используются шейдеры d2d1.dll.
 
-On Boot 23, DWM sent a 1024×1024 surface to CPU scanout during resize. The physical display showed a transient black square containing a smaller noise texture. A desktop capture between resizes did not show the flash.
+## Проверка на elish
 
-On Boot 24 with 2c7840d (ARM64 UMD SHA-256 `D1C11E8D61CF8C37E620665173283A8484DB588DEAE8ECD762987EE96D10FB5F`), Windows reported advanced effects enabled. Six sampled log entries showed the 1024×1024 surface skipping scanout, with no corresponding CPU copy logged. The user confirmed the square and other visible artifacts disappeared during resize. This covers a known 1600×2560 framebuffer. The driver retains CPU fallback when panel geometry is unavailable. Resize throughput remains a separate issue.
+В №23 (c2d90a4) восстановлена плотность шести значков. Для одной цели R16_UINT без глубины и MSAA при чтении покрытия расширяется центральная выборка до 4 или 16 бит. В журнале DWM подтверждено `R16 coverage forced=16 expanded=1` при размере 512×512. Режим 4× отдельно на устройстве не проверен. Субпиксельное сглаживание приближённое.
 
-### Quick Settings validation on elish
+В №24 (2c7840d) при известном размере панели драйвер перестал копировать промежуточные поверхности 1024×1024 прямо в экранный буфер. На дисплее при включённой прозрачности квадрат исчез. При неизвестном размере сохраняется прежний путь CPU. [Замеры №25 и ограничения](../../BUGS.md#gpu-20261215).
 
-Boot 23 on 2026-12-15 used the ARM64 UMD from c2d90a4 (SHA-256 `AFEB5025538B234E442CCE8EA6811B127204C2F309F6F12A96D7DCFCCFB053F9`). DWM logged `R16 coverage forced=16 expanded=1 size=512x512` and the adapter reported 120 Hz with error code 0. The user confirmed normal brightness and edges on the six Quick Settings icons that appeared faint on Boot 22. Windows transparency was disabled during the comparison. Acrylic and the 4-sample variant still need separate hardware checks.
 
-- test_*.py, check-arm.py: offline checks. dump_d2d_tgsi.py / scan_d2d.py: translate real d2d1.dll shaders and list unsupported operands.
-Paths inside are workspace-relative to C:\elish-pc\work\tasks\elish-1213-branch.
+Для проверки сборки · SHA-256
+
+- №23 `AFEB5025538B234E442CCE8EA6811B127204C2F309F6F12A96D7DCFCCFB053F9`
+- №24 `D1C11E8D61CF8C37E620665173283A8484DB588DEAE8ECD762987EE96D10FB5F`
+- №25 `CD40E32D22EC8AC32B0217BCEE8F3596B6EDED352CC99E3E5FA3A4E50F5F5C1B`
+
+[c3c4970 · GDI](../../BUGS.md#gpu-20261215)
