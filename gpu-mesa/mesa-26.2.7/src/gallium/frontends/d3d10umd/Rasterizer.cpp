@@ -260,6 +260,7 @@ CreateRasterizerState(
    state.line_rectangular = 0;
 
    pRasterizerState->handle = pipe->create_rasterizer_state(pipe, &state);
+   pRasterizerState->forced_samples = 0;
    pRasterizerState->scissor = pRasterizerDesc->ScissorEnable ? true : false;   /* elish D1b-4k */
 }
 
@@ -311,6 +312,7 @@ SetRasterizerState(D3D10DDI_HDEVICE hDevice,                   // IN
    {  /* elish D1b-4k */
       RasterizerState *rs = CastRasterizerState(hRasterizerState);
       CastDevice(hDevice)->rs_scissor = rs ? rs->scissor : false;
+      CastDevice(hDevice)->forced_samples = rs ? rs->forced_samples : 0;
    }
    pipe->bind_rasterizer_state(pipe, state);
 }

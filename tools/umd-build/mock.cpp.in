@@ -1,0 +1,57 @@
+#include <cassert>
+#include <cstdio>
+enum { PIPE_FORMAT_R16_UINT=1, MESA_SHADER_FRAGMENT=2 };
+struct Resource { unsigned nr_samples=1; };
+struct pipe_surface { Resource *texture=nullptr; int format=1; unsigned nr_samples=0; };
+struct pipe_framebuffer_state { pipe_surface cbufs[1],zsbuf; unsigned nr_cbufs=1,width=512,height=512; };
+struct Shader { void *handle,*coverage4,*coverage16; int type=MESA_SHADER_FRAGMENT; };
+struct Pipe {
+    void *active=nullptr;
+    unsigned binds=0, deletes=0;
+    void bind_fs_state(Pipe*,void *fs){active=fs; ++binds;}
+    void delete_fs_state(Pipe*,void *fs){assert(active!=fs); ++deletes;}
+};
+struct Device {
+    Shader *coverage_ps=nullptr;
+    pipe_framebuffer_state fb;
+    unsigned forced_samples=0;
+    unsigned coverage_logged=0;
+    Pipe *pipe;
+    void *bound_fs_handle,*empty_fs;
+};
+Device *CastDevice(Device *d){return d;}
+#define DebugPrintf printf
+void resolve(Device *pDevice) {
+   // DRAW
+}
+void release(Device *hDevice,Shader *pShader) {
+   Pipe *pipe=hDevice->pipe;
+   // FREE
+}
+int main(){
+    int normal,four,sixteen,empty;
+    Pipe pipe;
+    Resource rt;
+    Shader ps{&normal,&four,&sixteen};
+    Device d{};
+    d.pipe=&pipe; d.coverage_ps=&ps; d.empty_fs=&empty;
+    d.bound_fs_handle=pipe.active=ps.handle;
+    auto &s=d.fb.cbufs[0]; s.texture=&rt;
+    auto check=[&](void *want){resolve(&d); assert(pipe.active==want && d.bound_fs_handle==want);};
+    check(&normal);
+    d.forced_samples=16; check(&sixteen); check(&sixteen); assert(pipe.binds==1);
+    d.forced_samples=4; check(&four);
+    d.forced_samples=0; check(&normal);
+    d.forced_samples=8; check(&normal);
+    d.forced_samples=16; check(&sixteen);
+    s.format=0; check(&normal); s.format=1;
+    s.texture=nullptr; check(&normal); s.texture=&rt;
+    rt.nr_samples=4; check(&normal); rt.nr_samples=1;
+    s.nr_samples=2; check(&normal); s.nr_samples=0;
+    d.fb.nr_cbufs=2; check(&normal); d.fb.nr_cbufs=1;
+    d.fb.zsbuf.texture=&rt; check(&normal); d.fb.zsbuf.texture=nullptr;
+    ps.coverage16=nullptr; check(&normal); ps.coverage16=&sixteen;
+    d.coverage_ps=nullptr; check(&normal); d.coverage_ps=&ps;
+    check(&sixteen); release(&d,&ps); check(&empty);
+    assert(pipe.deletes==2 && !d.coverage_ps);
+}

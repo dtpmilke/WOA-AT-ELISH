@@ -57,6 +57,7 @@ CastAdapter(D3D10DDI_HADAPTER hAdapter)
 struct Shader
 {
    void *handle;
+   void *coverage4, *coverage16;
    uint type;
    struct pipe_shader_state state;
    unsigned output_mapping[PIPE_MAX_SHADER_OUTPUTS];
@@ -115,6 +116,9 @@ struct Device
    struct pipe_stream_output_target *draw_so_target;
    Shader *bound_empty_gs;
    Shader *bound_vs;
+   Shader *coverage_ps;
+   unsigned forced_samples;
+   unsigned coverage_logged;
    /* elish D1b-3i: CSO handles bound in the pipe (gallium forbids deleting a bound shader:
     * zink kept a freed program as curr_program and DWM crashed at device teardown) */
    void *bound_vs_handle, *bound_fs_handle, *bound_gs_handle;
@@ -464,6 +468,7 @@ CastPipeDepthStencilState(D3D10DDI_HDEPTHSTENCILSTATE hDepthStencilState)
 struct RasterizerState
 {
    void *handle;
+   unsigned forced_samples;
    bool scissor;   /* elish D1b-4k: for the dirty rows of draws */
 };
 

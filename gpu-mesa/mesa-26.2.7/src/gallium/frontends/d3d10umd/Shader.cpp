@@ -389,6 +389,16 @@ DestroyShader(D3D10DDI_HDEVICE hDevice,   // IN
    }
 
    /* elish D1b-3i: never delete a shader that is still bound in the pipe */
+   if (pShader->type == MESA_SHADER_FRAGMENT) {
+      Device *dev = CastDevice(hDevice);
+      if (dev->coverage_ps == pShader) {
+         dev->coverage_ps = NULL;
+         pipe->bind_fs_state(pipe, dev->empty_fs);
+         dev->bound_fs_handle = dev->empty_fs;
+      }
+      if (pShader->coverage4) pipe->delete_fs_state(pipe, pShader->coverage4);
+      if (pShader->coverage16) pipe->delete_fs_state(pipe, pShader->coverage16);
+   }
    if (pShader->handle) {
       Device *pDevice = CastDevice(hDevice);
       if (pShader->type == MESA_SHADER_VERTEX && pDevice->bound_vs_handle == pShader->handle) {
@@ -1114,6 +1124,20 @@ SoSetTargets(D3D10DDI_HDEVICE hDevice,                                     // IN
  * ----------------------------------------------------------------------
  */
 
+static void *
+CreateCoverageVariant(struct pipe_context *pipe, const UINT *code, unsigned samples)
+{
+   struct Shader_cs_info info = {};
+   info.coverage_samples = samples;
+   unsigned mapping[PIPE_MAX_SHADER_OUTPUTS] = {};
+   struct pipe_shader_state state = {};
+   state.tokens = Shader_tgsi_translate_ex(code, mapping, &info);
+   if (!state.tokens) return NULL;
+   void *handle = pipe->create_fs_state(pipe, &state);
+   ureg_free_tokens(state.tokens);
+   return handle;
+}
+
 void APIENTRY
 CreatePixelShader(D3D10DDI_HDEVICE hDevice,                                // IN
                   __in_ecount (pShaderCode[1]) const UINT *pShaderCode,    // IN
@@ -1127,13 +1151,18 @@ CreatePixelShader(D3D10DDI_HDEVICE hDevice,                                // IN
    Shader *pShader = CastShader(hShader);
 
    pShader->type = MESA_SHADER_FRAGMENT;
+   pShader->coverage4 = pShader->coverage16 = NULL;
    pShader->output_resolved = true;
 
    memset(&pShader->state, 0, sizeof pShader->state);
-   pShader->state.tokens = Shader_tgsi_translate(pShaderCode,
-                                                 pShader->output_mapping);
+   struct Shader_cs_info ps = {};
+   pShader->state.tokens = Shader_tgsi_translate_ex(pShaderCode, pShader->output_mapping, &ps);
 
    pShader->handle = pipe->create_fs_state(pipe, &pShader->state);
+   if (pShader->handle && ps.reads_coverage) {
+      pShader->coverage4 = CreateCoverageVariant(pipe, pShaderCode, 4);
+      pShader->coverage16 = CreateCoverageVariant(pipe, pShaderCode, 16);
+   }
 
 }
 
@@ -1164,6 +1193,8 @@ PsSetShader(D3D10DDI_HDEVICE hDevice,  // IN
    }
 
    pDevice->bound_fs_handle = state;   /* D1b-3i */
+   Shader *ps = state != pDevice->empty_fs ? CastShader(hShader) : NULL;
+   pDevice->coverage_ps = ps && (ps->coverage4 || ps->coverage16) ? ps : NULL;
    pipe->bind_fs_state(pipe, state);
 }
 

@@ -1529,7 +1529,7 @@ ConvertRasterizer11_1(const D3D11_1_DDI_RASTERIZER_DESC *in, D3D10_DDI_RASTERIZE
    out->ScissorEnable = in->ScissorEnable;
    out->MultisampleEnable = in->MultisampleEnable;
    out->AntialiasedLineEnable = in->AntialiasedLineEnable;
-   if (in->ForcedSampleCount > 1)
+   if (in->ForcedSampleCount > 1 && in->ForcedSampleCount != 4 && in->ForcedSampleCount != 16)
       elish_unimpl("ForcedSampleCount (target-independent rasterization)");
 }
 
@@ -1548,6 +1548,7 @@ CreateRasterizerState11_1(D3D10DDI_HDEVICE hDevice, const D3D11_1_DDI_RASTERIZER
    D3D10_DDI_RASTERIZER_DESC d;
    ConvertRasterizer11_1(pDesc, &d);
    CreateRasterizerState(hDevice, &d, hState, hRTState);
+   CastRasterizerState(hState)->forced_samples = pDesc->ForcedSampleCount;
 }
 
 /* Shaders: the 10.x / 11.0 code does not read the stage signatures (only hull shaders read the
@@ -2080,7 +2081,7 @@ ConvertRasterizer2_0(const D3DWDDM2_0DDI_RASTERIZER_DESC *in, D3D10_DDI_RASTERIZ
    out->ScissorEnable = in->ScissorEnable;
    out->MultisampleEnable = in->MultisampleEnable;
    out->AntialiasedLineEnable = in->AntialiasedLineEnable;
-   if (in->ForcedSampleCount > 1)
+   if (in->ForcedSampleCount > 1 && in->ForcedSampleCount != 4 && in->ForcedSampleCount != 16)
       elish_unimpl("ForcedSampleCount (target-independent rasterization)");
    if (in->ConservativeRasterizationMode)
       elish_unimpl("conservative rasterization");
@@ -2101,6 +2102,7 @@ CreateRasterizerState2_0(D3D10DDI_HDEVICE hDevice, const D3DWDDM2_0DDI_RASTERIZE
    D3D10_DDI_RASTERIZER_DESC d;
    ConvertRasterizer2_0(pDesc, &d);
    CreateRasterizerState(hDevice, &d, hState, hRTState);
+   CastRasterizerState(hState)->forced_samples = pDesc->ForcedSampleCount;
 }
 
 static SIZE_T APIENTRY

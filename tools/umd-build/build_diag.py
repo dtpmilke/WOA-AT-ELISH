@@ -10,7 +10,8 @@ src=T/rel
 fork=P/'WOA-AT-ELISH/gpu-mesa'/rel
 for file in src.iterdir():
     if file.is_file(): shutil.copyfile(file,D/file.name)
-for name in ('Resource.cpp','Shader.cpp','ShaderTGSI.c','ElishGdiPolicy.h','ElishRowHash.h','ElishFlipRecovery.h'):
+for name in ('Resource.cpp','Shader.cpp','ShaderTGSI.c','ElishGdiPolicy.h','ElishRowHash.h','ElishFlipRecovery.h',
+             'Device.cpp','Draw.cpp','Rasterizer.cpp'):
     shutil.copyfile(fork/name,D/name)
 # Keep the local non-bridge implementation outside the shared display path.
 dx=D/'DxgiFns.cpp'
@@ -28,6 +29,8 @@ def edit(name,key,value):
     s=file.read_text()
     assert s.count(key)==1,(name,key)
     file.write_text(s.replace(key,value))
+edit('Device.cpp','#include "State.h"', '#include "State.h"\n#include "ElishDecls.h"')
+edit('Draw.cpp','#include "State.h"', '#include "State.h"\nvoid UpdateTessellation(Device *pDevice);')
 # CSO_NO_VBUF passes buffers directly to Zink. A user pointer would be
 # interpreted as a pipe_resource. Zink binds VK_NULL_HANDLE for empty slots.
 ia='InputAssembly.cpp'
@@ -66,6 +69,7 @@ edit(ia,original[start:end],'''         if (vb->is_user_buffer) {
 ''')
 edit('ShaderParse.h','struct Shader_opcode {','''struct pipe_context;
 struct Shader_cs_info {
+   unsigned coverage_samples, reads_coverage;
    unsigned block[3], shared_size, in_pos_mask, in_clip_mask, hs_out_mask;
    unsigned tess_partitioning, tess_output_primitive, tess_domain;
 };

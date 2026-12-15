@@ -504,6 +504,29 @@ ResolveState(Device *pDevice)
    }
    update_velems(pDevice);
    UpdateTessellation(pDevice);   /* elish D2i */
+   if (Shader *ps = pDevice->coverage_ps) {
+      const pipe_framebuffer_state &fb = pDevice->fb;
+      const pipe_surface &rt = fb.cbufs[0];
+      void *fs = ps->handle;
+      if (fb.nr_cbufs == 1 && !fb.zsbuf.texture && rt.texture &&
+          rt.format == PIPE_FORMAT_R16_UINT && rt.nr_samples <= 1 &&
+          rt.texture->nr_samples <= 1) {
+         if (pDevice->forced_samples == 16 && ps->coverage16) fs = ps->coverage16;
+         if (pDevice->forced_samples == 4 && ps->coverage4) fs = ps->coverage4;
+         unsigned log_bit = pDevice->forced_samples == 16 ? 4u :
+                            pDevice->forced_samples == 4 ? 2u : 1u;
+         if (fs != ps->handle) log_bit <<= 3;
+         if (!(pDevice->coverage_logged & log_bit)) {
+            DebugPrintf("elishumd: R16 coverage forced=%u expanded=%u size=%ux%u\n",
+                        pDevice->forced_samples, unsigned(fs != ps->handle), fb.width, fb.height);
+            pDevice->coverage_logged |= log_bit;
+         }
+      }
+      if (fs != pDevice->bound_fs_handle) {
+         pDevice->pipe->bind_fs_state(pDevice->pipe, fs);
+         pDevice->bound_fs_handle = fs;
+      }
+   }
 
    if (pDevice->vbuffers_changed) {
       cso_set_vertex_buffers(pDevice->cso, PIPE_MAX_ATTRIBS, pDevice->vertex_buffers);

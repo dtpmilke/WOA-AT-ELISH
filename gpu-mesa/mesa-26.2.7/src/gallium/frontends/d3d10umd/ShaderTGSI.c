@@ -385,6 +385,19 @@ elish_sample_mask_in(struct Shader_xlate *sx)
 {
    if (!sx->sample_mask_in_declared) {
       sx->sample_mask_in = ureg_DECL_system_value(sx->ureg, TGSI_SEMANTIC_SAMPLEMASK, 0);
+      if (sx->info) {
+         sx->info->reads_coverage = true;
+         unsigned n = sx->info->coverage_samples;
+         if (n == 4 || n == 16) {
+            /* Single-sample approximation for the D2D coverage surface.
+             * Replicate bit zero, preserving zero for uncovered fragments. */
+            struct ureg_dst tmp = ureg_DECL_temporary(sx->ureg);
+            ureg_AND(sx->ureg, tmp, ureg_scalar(sx->sample_mask_in, TGSI_SWIZZLE_X),
+                     ureg_imm1u(sx->ureg, 1));
+            ureg_UMUL(sx->ureg, tmp, ureg_src(tmp), ureg_imm1u(sx->ureg, (1u << n) - 1));
+            sx->sample_mask_in = ureg_src(tmp);
+         }
+      }
       sx->sample_mask_in_declared = true;
    }
    return sx->sample_mask_in;
