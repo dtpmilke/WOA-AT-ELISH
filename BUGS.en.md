@@ -27,6 +27,19 @@ Mean step time fell by 18.3%. Height-only p95 rose from 50.72 to 60.15 ms. Both 
 | P50 · ms | 33.08 | 25.45 |
 | P95 · ms | 65.25 | 60.15 |
 
+On Boot 27, `OpenResource` copies and hashes large mirrors in one pass after calibration. `PsSetShaderResources` checks every row using change masks for blocks of 16 rows. `DestroyResource` releases the runtime open for mirrored type 4 GDI surfaces only. Direct access stayed off.
+
+With transparency enabled, each boot ran 240 GDI steps followed by 240 Task Manager steps. Available RAM went from 2816 to 727 MiB on Boot 26 and from 2873 to 2540 MiB on Boot 27. GPU commit went from 285 to 4027 MiB and from 225 to 401 MiB respectively. After another 480 steps on Boot 27, 2711 MiB remained available. The GPU commit counter does not measure physical RAM.
+
+The user saw no artifacts on Boot 27. On Boots 26 and 27 the first fill check at 650 ms reported the wrong color across the entire sampled interior. Checks after resizing passed. The first miss remains unexplained. The first Boot 27 run launched Task Manager. It was already open on the repeat and on Boot 25. Step times below are in ms.
+
+| Test | №25 | №27 | №27 · repeat |
+|---|---:|---:|---:|
+| GDI · mean | 29.43 | 23.86 | 22.93 |
+| GDI · P95 | 60.15 | 48.25 | 49.67 |
+| Task Manager · mean | 90.97 | 83.19 | 78.84 |
+| Task Manager · P95 | 135.05 | 138.95 | 113.26 |
+
 ---
 
 This list has two parts: **fixed issues** and **open / known issues**, grouped by module. Version numbers in parentheses match the author's development log.
