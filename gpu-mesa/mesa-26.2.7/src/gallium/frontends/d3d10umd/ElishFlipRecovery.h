@@ -41,6 +41,13 @@ static inline bool ElishFbDimsFit(unsigned srcW, unsigned srcH,
    return false;
 }
 
+// A full output may still need CPU rotation when GPU rotation is unavailable.
+// Inspect the resource dimensions, never the clipped dirty-row interval.
+static inline bool ElishAuxiliaryPresent(unsigned w, unsigned h, unsigned fbW, unsigned fbH)
+{
+   return fbW && fbH && !(w == fbW && h == fbH) && !(w == fbH && h == fbW);
+}
+
 static inline bool ElishFwIdleOk(bool stuck, long err)
 {
    return !stuck && err == 0;

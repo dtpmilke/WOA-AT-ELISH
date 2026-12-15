@@ -48,6 +48,16 @@ int main()
    assert(!ElishFbDimsFit(1024u, 1024u, 1600u, 2560u, rot, 1, &rot) && rot == 2u);
    assert(!ElishFbDimsFit(1600u, 2560u, 0u, 2560u, rot, 1, &rot));
 
+   // DWM Acrylic atlas seen on elish, small intermediate, and near misses.
+   assert(ElishAuxiliaryPresent(1024, 1024, 1600, 2560));
+   assert(ElishAuxiliaryPresent(512, 512, 1600, 2560));
+   assert(ElishAuxiliaryPresent(1600, 2559, 1600, 2560));
+   assert(ElishAuxiliaryPresent(2561, 1600, 1600, 2560));
+   assert(!ElishAuxiliaryPresent(1600, 2560, 1600, 2560));
+   assert(!ElishAuxiliaryPresent(2560, 1600, 1600, 2560));
+   assert(!ElishAuxiliaryPresent(1024, 1024, 0, 0));
+   assert(!ElishAuxiliaryPresent(1024, 1024, 1024, 1024));
+
    assert(ElishFwIdleOk(false, 0));
    assert(!ElishFwIdleOk(true, 0));
    assert(!ElishFwIdleOk(false, 1));
@@ -61,5 +71,5 @@ int main()
    assert(ElishDbClassify(true, 0, true, -1) == ELISH_DB_DISABLE);
    assert(ElishDbClassify(false, 0, false, 0) == ELISH_DB_DISABLE);
 
-   puts("29 flip recovery, fbblit fit, worker idle, and db classify cases passed");
+   puts("PASS flip recovery, fbblit fit, auxiliary surfaces, worker idle and db classify");
 }

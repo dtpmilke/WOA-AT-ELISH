@@ -1335,6 +1335,25 @@ ElishPresentToFb(struct pipe_context *pipe, struct pipe_resource *res, int y0, i
     * stayed stale forever). */
    ElishRotUpdate(res);              /* elish R2: committed rotation (escape "EROT") */
    const bool fbblit = ElishFbTexReady(pipe->screen, res);
+   if (!fbblit && ElishAuxiliaryPresent(res->width0, res->height0, g_fbw, g_fbh)) {
+      /* DWM presents intermediate surfaces too. EPRS would switch to front 0
+       * and copy this atlas into the physical top left. Complete its work
+       * before the caller's normal PresentCb, without touching scanout. */
+      static LONG auxiliary;
+      const LONG n = InterlockedIncrement(&auxiliary);
+      if (n <= 6 || n % 200 == 0)
+         ElishFbLog("elishumd: auxiliary present %ux%u panel %ux%u skip scanout #%ld",
+                    res->width0, res->height0, g_fbw, g_fbh, n);
+      struct pipe_fence_handle *fence = NULL;
+      pipe->flush(pipe, &fence, 0);
+      if (!fence)
+         return false;
+      const bool done = pipe->screen->fence_finish(pipe->screen, NULL, fence, 1000000000ull);
+      pipe->screen->fence_reference(pipe->screen, &fence, NULL);
+      if (!done)
+         ElishFbLog("elishumd: auxiliary fence timeout");
+      return done;
+   }
    if (!fbblit && (!ElishFwIdle() || InterlockedCompareExchange(&g_fw_busy, 0, 0)))
       return false;
    if (!fbblit)
