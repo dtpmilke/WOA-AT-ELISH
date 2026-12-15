@@ -14,6 +14,7 @@
 #include <dispmprt.h>
 #include "elish_abi.h"                      // W3: what turnip's tu_knl_wddm hands us
 #include "gpu_boot.h"                       // B1: GPU bring-up + DDR vote moved here from the PEP
+#include "elish_brightness.h"               // D1b: Windows native brightness slider -> elishbl.sys
 
 #define EG_TAG              'gGlE'
 #define EG_NODE_COUNT       1u
@@ -302,6 +303,8 @@ typedef struct _EG_ADAPTER {
     ULONG WinCompleted, WinPreempts, WinDropped;
     LONG WinSubmitBase, WinFlipBase, WinVsyncBase;
     volatile LONG PreemptLogs;
+    volatile LONG BrightnessRef;
+    UCHAR BrightnessPct;
 } EG_ADAPTER;
 
 typedef struct _EG_PROCESS {
@@ -2982,6 +2985,7 @@ static NTSTATUS APIENTRY EgAddDevice(PDEVICE_OBJECT pdo, PVOID *ctx)
     }
     g_AnyAdapter = a;
     a->Pdo = pdo;
+    a->BrightnessPct = 50u;
     KeInitializeSpinLock(&a->QueueLock);
     if (g_Aperture == NULL) {               // W2b: 512 KB, zeroed, kept for the driver's life
         g_Aperture = ExAllocatePool2(POOL_FLAG_NON_PAGED, EG_APERTURE_PAGES * sizeof(ULONG), EG_TAG);
@@ -3272,11 +3276,158 @@ static VOID EgCountLoad(PUNICODE_STRING registry)
     g_LoadNo = n;
 }
 
+// ---- DXGK_BRIGHTNESS_INTERFACE (v1) -> elishbl.sys (\Device\ElishBacklight) ------------
+#define EG_FILE_DEVICE_ELISHBL  0x8B11u
+#define EG_IOCTL_ELISHBL_SET    CTL_CODE(EG_FILE_DEVICE_ELISHBL, 0x800, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define EG_IOCTL_ELISHBL_GET    CTL_CODE(EG_FILE_DEVICE_ELISHBL, 0x801, METHOD_BUFFERED, FILE_ANY_ACCESS)
+
+typedef struct _EG_ELISHBL_STATE {
+    ULONG Level;
+    ULONG LastStatus;
+    ULONG FwRevision;
+    ULONG LastIrq;
+} EG_ELISHBL_STATE;
+
+// GUID_DEVINTERFACE_BRIGHTNESS {FDE5BBA4-B3F9-46FB-BDAA-0728CE3100B4}
+static const GUID EG_GUID_BRIGHTNESS = {
+    0xFDE5BBA4u, 0xB3F9u, 0x46FBu,
+    { 0xBDu, 0xAAu, 0x07u, 0x28u, 0xCEu, 0x31u, 0x00u, 0xB4u }
+};
+
+static NTSTATUS EgBacklightIoctl(ULONG code, PVOID inBuf, ULONG inLen, PVOID outBuf, ULONG outLen)
+{
+    UNICODE_STRING path;
+    OBJECT_ATTRIBUTES oa;
+    IO_STATUS_BLOCK io;
+    HANDLE h = NULL;
+    NTSTATUS status;
+
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL) {
+        return STATUS_INVALID_LEVEL;
+    }
+    RtlInitUnicodeString(&path, L"\\Device\\ElishBacklight");
+    InitializeObjectAttributes(&oa, &path, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    status = ZwCreateFile(&h, GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, &oa, &io, NULL, 0,
+                          FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN,
+                          FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
+    if (!NT_SUCCESS(status)) {
+        return status;
+    }
+    status = ZwDeviceIoControlFile(h, NULL, NULL, NULL, &io, code, inBuf, inLen, outBuf, outLen);
+    ZwClose(h);
+    return status;
+}
+
+static VOID APIENTRY EgBrightnessRef(PVOID ctx)
+{
+    EG_ADAPTER *a = (EG_ADAPTER *)ctx;
+    if (a != NULL) {
+        InterlockedIncrement(&a->BrightnessRef);
+    }
+}
+
+static VOID APIENTRY EgBrightnessDeref(PVOID ctx)
+{
+    EG_ADAPTER *a = (EG_ADAPTER *)ctx;
+    if (a != NULL) {
+        InterlockedDecrement(&a->BrightnessRef);
+    }
+}
+
+static NTSTATUS APIENTRY EgGetPossibleBrightness(PVOID ctx, ULONG bufSize, PUCHAR levelCount,
+                                                 PUCHAR levels)
+{
+    ULONG i;
+
+    UNREFERENCED_PARAMETER(ctx);
+    if (levelCount == NULL || levels == NULL) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    *levelCount = 101u;
+    if (bufSize < 101u) {
+        return STATUS_BUFFER_TOO_SMALL;
+    }
+    for (i = 0u; i <= 100u; i++) {
+        levels[i] = (UCHAR)i;
+    }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY EgSetBrightness(PVOID ctx, UCHAR brightness)
+{
+    EG_ADAPTER *a = (EG_ADAPTER *)ctx;
+    ULONG level;
+    NTSTATUS status;
+
+    if (a == NULL) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (brightness > 100u) {
+        brightness = 100u;
+    }
+    a->BrightnessPct = brightness;
+    level = EgBrightnessPctToLevel(brightness);
+    status = EgBacklightIoctl(EG_IOCTL_ELISHBL_SET, &level, sizeof(level), NULL, 0u);
+    if (!NT_SUCCESS(status)) {
+        EgLog("disp: bl set status", (ULONG)status);
+        if (status == STATUS_OBJECT_NAME_NOT_FOUND || status == STATUS_NO_SUCH_DEVICE) {
+            return STATUS_SUCCESS;
+        }
+        return status;
+    }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY EgGetBrightness(PVOID ctx, PUCHAR brightness)
+{
+    EG_ADAPTER *a = (EG_ADAPTER *)ctx;
+    EG_ELISHBL_STATE st;
+    NTSTATUS status;
+
+    if (a == NULL || brightness == NULL) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    RtlZeroMemory(&st, sizeof(st));
+    status = EgBacklightIoctl(EG_IOCTL_ELISHBL_GET, NULL, 0u, &st, sizeof(st));
+    if (NT_SUCCESS(status) && st.LastStatus == 0u) {
+        UCHAR pct = EgBrightnessLevelToPct(st.Level);
+        a->BrightnessPct = pct;
+        *brightness = pct;
+        return STATUS_SUCCESS;
+    }
+    *brightness = a->BrightnessPct;
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS APIENTRY EgQueryInterface(PVOID ctx, PQUERY_INTERFACE qi)
 {
+    EG_ADAPTER *a = (EG_ADAPTER *)ctx;
+
     EG_TRACE("ddi QueryInterface");
-    UNREFERENCED_PARAMETER(ctx);
-    UNREFERENCED_PARAMETER(qi);
+    if (a == NULL || !a->Display || qi == NULL ||
+        qi->InterfaceType == NULL || qi->Interface == NULL) {
+        return STATUS_NOT_SUPPORTED;
+    }
+    if (RtlCompareMemory(qi->InterfaceType, &EG_GUID_BRIGHTNESS, sizeof(GUID)) == sizeof(GUID)) {
+        PDXGK_BRIGHTNESS_INTERFACE bi;
+
+        if (qi->Version != DXGK_BRIGHTNESS_INTERFACE_VERSION_1 ||
+            qi->Size < sizeof(DXGK_BRIGHTNESS_INTERFACE)) {
+            return STATUS_NOT_SUPPORTED;
+        }
+        bi = (PDXGK_BRIGHTNESS_INTERFACE)qi->Interface;
+        bi->Size = sizeof(DXGK_BRIGHTNESS_INTERFACE);
+        bi->Version = DXGK_BRIGHTNESS_INTERFACE_VERSION_1;
+        bi->Context = a;
+        bi->InterfaceReference = EgBrightnessRef;
+        bi->InterfaceDereference = EgBrightnessDeref;
+        bi->GetPossibleBrightness = EgGetPossibleBrightness;
+        bi->SetBrightness = EgSetBrightness;
+        bi->GetBrightness = EgGetBrightness;
+        EgBrightnessRef(a);
+        EgLog("disp: brightness interface v1 granted", a->BrightnessPct);
+        return STATUS_SUCCESS;
+    }
     return STATUS_NOT_SUPPORTED;
 }
 
