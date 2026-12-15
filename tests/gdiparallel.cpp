@@ -68,6 +68,13 @@ int main()
    check(1024,511,true);
    check(79,4096,true);
    check(1024,512,true);
+   assert(ElishGdiHelpers(1024,255)==0);
+   assert(ElishGdiHelpers(1024,256)==1);
+   assert(ElishGdiHelpers(1024,511)==1);
+   assert(ElishGdiHelpers(1024,512)==3);
+   assert(ElishGdiHelpers(1024,768)==3);
+   check(1024,768,true);
+   check(1360,760,true);
    check(1025,1025,true);
    check(2560,1600,true);
    check(1600,2560,true);

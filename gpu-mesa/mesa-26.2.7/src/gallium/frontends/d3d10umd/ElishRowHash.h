@@ -22,14 +22,30 @@ ElishRowHash(const uint8_t *row, unsigned width, uint8_t *dst = nullptr)
    const uint64_t m = 0x100000001B3ull;
    unsigned i = 0;
 #if defined(__aarch64__)
-   for (; i + 64 <= bytes; i += 64) {
-      const uint64x2x4_t v = vld1q_u64_x4((const uint64_t *)(row + i));
-      if (dst)
-         vst1q_u64_x4((uint64_t *)(dst + i), v);
+   auto mix = [&](const uint64x2x4_t &v) {
       h0 = ElishHashPair(h0, vgetq_lane_u64(v.val[0], 0), vgetq_lane_u64(v.val[0], 1));
       h1 = ElishHashPair(h1, vgetq_lane_u64(v.val[1], 0), vgetq_lane_u64(v.val[1], 1));
       h2 = ElishHashPair(h2, vgetq_lane_u64(v.val[2], 0), vgetq_lane_u64(v.val[2], 1));
       h3 = ElishHashPair(h3, vgetq_lane_u64(v.val[3], 0), vgetq_lane_u64(v.val[3], 1));
+   };
+   // Issue adjacent reads together before writing the mapped mirror.
+   // Keep the same mixing order as the scalar implementation.
+   for (; bytes - i >= 128; i += 128) {
+      const auto a = vld1q_u64_x4((const uint64_t *)(row + i));
+      const auto b = vld1q_u64_x4((const uint64_t *)(row + i + 64));
+      if (dst) {
+         vst1q_u64_x4((uint64_t *)(dst + i), a);
+         vst1q_u64_x4((uint64_t *)(dst + i + 64), b);
+      }
+      mix(a);
+      mix(b);
+   }
+   if (bytes - i >= 64) {
+      const auto v = vld1q_u64_x4((const uint64_t *)(row + i));
+      if (dst)
+         vst1q_u64_x4((uint64_t *)(dst + i), v);
+      mix(v);
+      i += 64;
    }
 #else
    for (; i + 64 <= bytes; i += 64) {
@@ -43,7 +59,15 @@ ElishRowHash(const uint8_t *row, unsigned width, uint8_t *dst = nullptr)
       h3 = ElishHashPair(h3, v[6], v[7]);
    }
 #endif
-   for (; i + 4 <= bytes; i += 4) {
+   for (; bytes - i >= 16; i += 16) {
+      uint32_t pixels[4];
+      memcpy(pixels, row + i, 16);
+      if (dst)
+         memcpy(dst + i, pixels, 16);
+      for (unsigned j = 0; j < 4; ++j)
+         h0 = (h0 ^ pixels[j]) * m;
+   }
+   for (; i < bytes; i += 4) {
       uint32_t pixel;
       memcpy(&pixel, row + i, 4);
       if (dst)

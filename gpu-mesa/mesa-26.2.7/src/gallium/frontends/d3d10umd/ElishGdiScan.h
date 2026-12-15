@@ -19,6 +19,15 @@ static inline bool ElishLargeGdiScan(unsigned w, unsigned h)
    return h >= 128 && h <= 65536 && w <= 65536 && uint64_t(w) * h >= 256u * 1024u;
 }
 
+// Include the caller in the two/four-reader budget per surface. Six
+// readers helped the simple GDI test but slowed Task Manager on elish.
+static inline unsigned ElishGdiHelpers(unsigned w, unsigned h)
+{
+   if (!ElishLargeGdiScan(w, h))
+      return 0;
+   return uint64_t(w) * h >= 512u * 1024u ? 3u : 1u;
+}
+
 static inline void ElishScanBlocks(ElishGdiScan *job)
 {
    const LONG rows = 16;
@@ -53,13 +62,13 @@ static inline bool ElishScanRows(const uint8_t *base, unsigned w, unsigned h,
                                  uint16_t *changed = nullptr)
 {
    ElishGdiScan job = {base, w, h, pitch, hashes, dst, stride, changed, 0};
-   PTP_WORK work = usePool && ElishLargeGdiScan(w, h)
+   const unsigned helpers = usePool ? ElishGdiHelpers(w, h) : 0;
+   PTP_WORK work = helpers
       ? CreateThreadpoolWork(ElishScanCallback, &job, nullptr) : nullptr;
    if (!work) {
       ElishScanBlocks(&job);
       return false;
    }
-   const unsigned helpers = uint64_t(w) * h >= 512u * 1024u ? 3u : 1u;
    for (unsigned i = 0; i < helpers; ++i)
       SubmitThreadpoolWork(work);
    ElishScanBlocks(&job);
