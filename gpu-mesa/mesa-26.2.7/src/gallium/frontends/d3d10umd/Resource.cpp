@@ -1084,7 +1084,7 @@ struct ElishStdAlloc {
 /* elish D1b-6z4 (2026-11-28): GDI surfaces are mapped uncached (~244 MB/s measured with 8-byte loads,
  * i.e. one bus transaction per load).  Read 64 bytes per instruction (ld1 {v0-v3}) into four
  * independent lanes; the hash only has to be the same function everywhere. */
-#include "ElishRowHash.h"
+#include "ElishGdiScan.h"
 
 static unsigned
 ElishGdiUploadRows(Device *pDevice, struct pipe_resource *res, const uint8_t *base, unsigned pitch,
@@ -1473,8 +1473,10 @@ ElishGdiRefresh(Device *pDevice, Resource *pResource, bool shaderRead)
    if (!pResource->gdiRowHash) {
       pResource->gdiRowHash = (uint32_t *)calloc(H, sizeof(uint32_t));
       const int64_t h0 = os_time_get_nano();
-      for (unsigned y = 0; pResource->gdiRowHash && y < H; y++)
-         pResource->gdiRowHash[y] = ElishRowHash(base + (size_t)y * pitch, W);
+      // Keep the original single-reader bandwidth calibration. Parallel
+      // throughput must not change the policy for non-shader refreshes.
+      if (pResource->gdiRowHash)
+         ElishScanRows(base, W, H, pitch, pResource->gdiRowHash, pDevice->gdi_exact != 0);
       /* elish D1b-5c: how fast are GDI surfaces read?  (D1b-5c KMD: Cached allocations.)  Measured
        * on the first surface of at least 2 MB; >= 1500 MB/s -> compare every row on every refresh. */
       const double bytes = (double)H * W * 4;
@@ -1539,9 +1541,20 @@ ElishGdiRefresh(Device *pDevice, Resource *pResource, bool shaderRead)
       }
       if (full)
          pDevice->gdi_full_surfaces++, pDevice->gdi_full_rows += H;
+      // Preserve the old hashes until every new row is ready. Small or
+      // sampled scans and allocation failures retain the original path.
+      uint32_t *scan = exact && ElishLargeGdiScan(W, H)
+         ? (uint32_t *)malloc(sizeof(uint32_t) * H) : NULL;
+      if (scan) {
+         const bool pooled = ElishScanRows(base, W, H, pitch, scan, true);
+         static LONG logged_scans;
+         if (InterlockedIncrement(&logged_scans) <= 4)
+            DebugPrintf("elishumd: GDI exact scan %ux%u pool=%u %.2f ms\n",
+                        W, H, unsigned(pooled), (os_time_get_nano() - t0) / 1e6);
+      }
       int rs = -1, re = -1;   /* pending run of changed rows [rs, re) */
       for (unsigned y = lo; y < hi; y++) {
-         const uint32_t h = ElishRowHash(base + (size_t)y * pitch, W);
+         const uint32_t h = scan ? scan[y] : ElishRowHash(base + (size_t)y * pitch, W);
          if (h == pResource->gdiRowHash[y])
             continue;
          pResource->gdiRowHash[y] = h;
@@ -1558,6 +1571,7 @@ ElishGdiRefresh(Device *pDevice, Resource *pResource, bool shaderRead)
       }
       if (rs >= 0)
          uploaded += ElishGdiUploadRows(pDevice, res, base, pitch, rs, re);
+      free(scan);
    }
    pResource->gdiLastCompletionNs = os_time_get_nano();
    pDevice->gdi_ms += (pResource->gdiLastCompletionNs - t0) / 1e6;

@@ -11,7 +11,7 @@ fork=P/'WOA-AT-ELISH/gpu-mesa'/rel
 for file in src.iterdir():
     if file.is_file(): shutil.copyfile(file,D/file.name)
 for name in ('Resource.cpp','Shader.cpp','ShaderTGSI.c','ElishGdiPolicy.h','ElishRowHash.h','ElishFlipRecovery.h',
-             'Device.cpp','Draw.cpp','Rasterizer.cpp'):
+             'Device.cpp','Draw.cpp','Rasterizer.cpp','ElishGdiScan.h'):
     shutil.copyfile(fork/name,D/name)
 # Keep the local non-bridge implementation outside the shared display path.
 dx=D/'DxgiFns.cpp'
