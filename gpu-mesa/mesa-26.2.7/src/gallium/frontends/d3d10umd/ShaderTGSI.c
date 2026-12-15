@@ -224,6 +224,9 @@ struct Shader_xlate {
 
    struct ureg_dst temps[SHADER_MAX_TEMPS];
    struct ureg_dst output_depth;
+   struct ureg_dst output_sample_mask;
+   struct ureg_src sample_mask_in;
+   bool sample_mask_in_declared;
    struct Shader_resource resources[SHADER_MAX_RESOURCES];
    struct ureg_src sv[SHADER_MAX_RESOURCES];
    struct ureg_src samplers[SHADER_MAX_SAMPLERS];
@@ -375,6 +378,16 @@ elish_hs_pc(struct Shader_xlate *sx, unsigned reg)
       sx->hs_pc_declared = true;
    }
    return ureg_dst_array_offset(sx->hs_pc, reg < ELISH_HS_PC_REGS ? reg : 0);
+}
+
+static struct ureg_src
+elish_sample_mask_in(struct Shader_xlate *sx)
+{
+   if (!sx->sample_mask_in_declared) {
+      sx->sample_mask_in = ureg_DECL_system_value(sx->ureg, TGSI_SEMANTIC_SAMPLEMASK, 0);
+      sx->sample_mask_in_declared = true;
+   }
+   return sx->sample_mask_in;
 }
 
 static struct ureg_src
@@ -982,6 +995,11 @@ translate_operand(struct Shader_xlate *sx,
       reg = ureg_dst(sx->prim_id);
       break;
 
+   case D3D10_SB_OPERAND_TYPE_OUTPUT_COVERAGE_MASK:
+      assert(operand->index_dim == 0);
+      reg = sx->output_sample_mask;
+      break;
+
    case D3D10_SB_OPERAND_TYPE_INPUT:
    case D3D10_SB_OPERAND_TYPE_INDEXABLE_TEMP:
    case D3D10_SB_OPERAND_TYPE_IMMEDIATE32:
@@ -993,10 +1011,11 @@ translate_operand(struct Shader_xlate *sx,
    case D3D10_SB_OPERAND_TYPE_LABEL:
    case D3D10_SB_OPERAND_TYPE_NULL:
    case D3D10_SB_OPERAND_TYPE_RASTERIZER:
-   case D3D10_SB_OPERAND_TYPE_OUTPUT_COVERAGE_MASK:
    default:
       /* XXX: Translate more operands types.
        */
+      DebugPrintf("elishumd: translate_operand UNSUPPORTED type=%d shader=%u dim=%u\n",
+                  (int)operand->type, sx->shader_type, operand->index_dim);
       LOG_UNSUPPORTED(true);
       reg = ureg_DECL_temporary(sx->ureg);
    }
@@ -1327,6 +1346,10 @@ translate_src_operand(struct Shader_xlate *sx,
    case D3D11_SB_OPERAND_TYPE_INPUT_FORK_INSTANCE_ID:
    case D3D11_SB_OPERAND_TYPE_INPUT_JOIN_INSTANCE_ID:
       reg = ureg_src(elish_hs_fork_id(sx));
+      break;
+
+   case D3D11_SB_OPERAND_TYPE_INPUT_COVERAGE_MASK:
+      reg = elish_sample_mask_in(sx);
       break;
 
    /* elish D2h: compute shader system values (declared by dcl_input). */
@@ -3116,6 +3139,9 @@ Shader_tgsi_translate_impl(struct Shader_xlate *sxp,
          if (parser.header.type == D3D11_SB_COMPUTE_SHADER) {
             /* elish D2h: vThreadID / vThreadGroupID / vThreadIDInGroup(Flattened) */
             elish_cs_sysvals(&sx);
+         } else if (parser.header.type == D3D10_SB_PIXEL_SHADER &&
+                    opcode.dst[0].base.type == D3D11_SB_OPERAND_TYPE_INPUT_COVERAGE_MASK) {
+            elish_sample_mask_in(&sx);
          } else if (parser.header.type == D3D10_SB_VERTEX_SHADER) {
             dcl_vs_input(&sx, ureg, &opcode.dst[0]);
          } else {
@@ -3162,6 +3188,10 @@ Shader_tgsi_translate_impl(struct Shader_xlate *sxp,
 
                sx.output_depth = ureg_DECL_output_masked(ureg, TGSI_SEMANTIC_POSITION, 0, TGSI_WRITEMASK_Z, 0, 1);
                sx.output_depth = ureg_writemask(sx.output_depth, TGSI_WRITEMASK_Z);
+            } else if (opcode.dst[0].base.type == D3D10_SB_OPERAND_TYPE_OUTPUT_COVERAGE_MASK) {
+               assert(opcode.dst[0].base.index_dim == 0);
+               sx.output_sample_mask = ureg_DECL_output_masked(ureg, TGSI_SEMANTIC_SAMPLEMASK, 0, TGSI_WRITEMASK_X, 0, 1);
+               sx.output_sample_mask = ureg_writemask(sx.output_sample_mask, TGSI_WRITEMASK_X);
             } else {
                /* Color outputs. */
                assert(opcode.dst[0].base.index_dim == 1);
