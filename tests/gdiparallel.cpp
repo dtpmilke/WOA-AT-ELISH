@@ -13,10 +13,29 @@ static void check(unsigned w, unsigned h, bool expectPool)
    const auto *base = reinterpret_cast<const uint8_t *>(pixels.data());
    std::vector<uint32_t> before(h), reference(h), output(h+2, 1234567);
    assert(!ElishScanRows(base,w,h,pitch,before.data(),false));
+   const unsigned stride = pitch + 32;
+   std::vector<uint8_t> dst(size_t(stride)*h, 0xab);
+   ElishScanRows(base,w,h,pitch,reference.data(),true,dst.data(),stride);
+   assert(before == reference);
+   for (unsigned y=0; y<h; ++y) {
+      auto row = dst.data()+size_t(y)*stride;
+      assert(!memcmp(row, base+size_t(y)*pitch, 4*w));
+      for (unsigned i=4*w; i<stride; ++i)
+         assert(row[i]==0xab);
+   }
+   std::vector<uint16_t> masks((h+15)/16+1,0xffff);
    const unsigned edits[] = {0,1,15,16,17,h/2,h-2,h-1};
    for (unsigned y : edits) {
       const size_t end = size_t(y) * (pitch / 4) + w - 1;
       pixels[end] ^= 0x80000000u;
+      reference = before;
+      ElishScanRows(base,w,h,pitch,reference.data(),true,nullptr,0,masks.data());
+      for (unsigned block=0; block<(h+15)/16; ++block)
+         assert(masks[block]==(block==y/16 ? 1u<<(y%16) : 0u));
+      assert(masks.back()==0xffff);
+      ElishScanRows(base,w,h,pitch,reference.data(),false,nullptr,0,masks.data());
+      for (unsigned block=0; block<(h+15)/16; ++block)
+         assert(!masks[block]);
       for (unsigned i=0; i<h; ++i)
          reference[i]=ElishRowHash(base+size_t(i)*pitch,w);
       assert(ElishScanRows(base,w,h,pitch,output.data()+1,true)==expectPool);
@@ -44,7 +63,10 @@ static void check(unsigned w, unsigned h, bool expectPool)
 int main()
 {
    check(17,129,false);
-   check(1024,511,false);
+   check(1024,255,false);
+   check(1024,256,true);
+   check(1024,511,true);
+   check(79,4096,true);
    check(1024,512,true);
    check(1025,1025,true);
    check(2560,1600,true);

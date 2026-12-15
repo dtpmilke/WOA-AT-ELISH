@@ -1360,6 +1360,7 @@ ElishOpenStdAlloc(D3D10DDI_HDEVICE hDevice, const D3D10DDIARG_OPENRESOURCE *pOpe
    pResource->transfers = (struct pipe_transfer **)calloc(1, sizeof *pResource->transfers);
    pResource->hRTResource = hRTResource.handle;
    pResource->hGdiAlloc = pOpenResource->pOpenAllocationInfo[0].hAllocation;
+   pResource->gdiMirroredOpen = sd->StdType == 4 && !pResource->gdiDirect;
    pResource->gdiPitch = sd->Pitch ? sd->Pitch : templat.width0 * 4;
    pResource->gdiSerial = 0;
    pResource->gdiFails = 0;
@@ -1473,9 +1474,33 @@ ElishGdiRefresh(Device *pDevice, Resource *pResource, bool shaderRead)
    if (!pResource->gdiRowHash) {
       pResource->gdiRowHash = (uint32_t *)calloc(H, sizeof(uint32_t));
       const int64_t h0 = os_time_get_nano();
+      struct pipe_box box;
+      u_box_2d(0, 0, W, H, &box);
+      bool copied = false;
+      // Read each pixel of the slow GDI allocation once. The pipe context
+      // stays on the submitting thread, including map and unmap.
+      if (pResource->gdiRowHash && pDevice->gdi_exact && ElishLargeGdiScan(W, H) &&
+          pitch >= 4 * W && (res->format == PIPE_FORMAT_B8G8R8A8_UNORM ||
+                             res->format == PIPE_FORMAT_B8G8R8X8_UNORM)) {
+         auto pipe = pDevice->pipe;
+         struct pipe_transfer *transfer = nullptr;
+         auto dst = (uint8_t *)pipe->texture_map(pipe, res, 0, PIPE_MAP_WRITE | PIPE_MAP_DISCARD_RANGE,
+                                                 &box, &transfer);
+         if (dst) {
+            if (transfer->stride >= 4 * W) {
+               ElishScanRows(base, W, H, pitch, pResource->gdiRowHash, true, dst, transfer->stride);
+               copied = true;
+            }
+            pipe->texture_unmap(pipe, transfer);
+         }
+         static LONG logged_copies;
+         if (InterlockedIncrement(&logged_copies) <= 4)
+            DebugPrintf("elishumd: GDI initial %ux%u fused=%u %.2f ms\n",
+                        W, H, unsigned(copied), (os_time_get_nano() - h0) / 1e6);
+      }
       // Keep the original single-reader bandwidth calibration. Parallel
       // throughput must not change the policy for non-shader refreshes.
-      if (pResource->gdiRowHash)
+      if (!copied && pResource->gdiRowHash)
          ElishScanRows(base, W, H, pitch, pResource->gdiRowHash, pDevice->gdi_exact != 0);
       /* elish D1b-5c: how fast are GDI surfaces read?  (D1b-5c KMD: Cached allocations.)  Measured
        * on the first surface of at least 2 MB; >= 1500 MB/s -> compare every row on every refresh. */
@@ -1499,10 +1524,9 @@ ElishGdiRefresh(Device *pDevice, Resource *pResource, bool shaderRead)
                                             : "sampled rows + exact rescan around changes",
                      force_exact ? " (D1b-6q: exact forced)" : "");
       }
-      struct pipe_box box;
-      u_box_2d(0, 0, W, H, &box);
-      pDevice->pipe->texture_subdata(pDevice->pipe, res, 0, PIPE_MAP_WRITE | PIPE_MAP_DISCARD_RANGE,
-                                     &box, base, pitch, 0);
+      if (!copied)
+         pDevice->pipe->texture_subdata(pDevice->pipe, res, 0, PIPE_MAP_WRITE | PIPE_MAP_DISCARD_RANGE,
+                                        &box, base, pitch, 0);
       uploaded = H;
    } else {
       /* elish D1b-5c: D1b-4j/5b hashed only every 8th row and uploaded +-7 rows around a changed
@@ -1541,12 +1565,12 @@ ElishGdiRefresh(Device *pDevice, Resource *pResource, bool shaderRead)
       }
       if (full)
          pDevice->gdi_full_surfaces++, pDevice->gdi_full_rows += H;
-      // Preserve the old hashes until every new row is ready. Small or
-      // sampled scans and allocation failures retain the original path.
-      uint32_t *scan = exact && ElishLargeGdiScan(W, H)
-         ? (uint32_t *)malloc(sizeof(uint32_t) * H) : NULL;
+      // One private mask per block. Avoid a heap allocation per binding.
+      uint16_t changed[256];
+      const bool scan = exact && H <= 16 * ARRAY_SIZE(changed) && ElishLargeGdiScan(W, H);
       if (scan) {
-         const bool pooled = ElishScanRows(base, W, H, pitch, scan, true);
+         const bool pooled = ElishScanRows(base, W, H, pitch, pResource->gdiRowHash,
+                                           true, nullptr, 0, changed);
          static LONG logged_scans;
          if (InterlockedIncrement(&logged_scans) <= 4)
             DebugPrintf("elishumd: GDI exact scan %ux%u pool=%u %.2f ms\n",
@@ -1554,10 +1578,15 @@ ElishGdiRefresh(Device *pDevice, Resource *pResource, bool shaderRead)
       }
       int rs = -1, re = -1;   /* pending run of changed rows [rs, re) */
       for (unsigned y = lo; y < hi; y++) {
-         const uint32_t h = scan ? scan[y] : ElishRowHash(base + (size_t)y * pitch, W);
-         if (h == pResource->gdiRowHash[y])
-            continue;
-         pResource->gdiRowHash[y] = h;
+         if (scan) {
+            if (!(changed[y / 16] & (1u << (y % 16))))
+               continue;
+         } else {
+            const uint32_t h = ElishRowHash(base + (size_t)y * pitch, W);
+            if (h == pResource->gdiRowHash[y])
+               continue;
+            pResource->gdiRowHash[y] = h;
+         }
          if (full && !exact && (y < slo || y >= shi))
             pDevice->gdi_full_stale++;
          if (rs >= 0 && (int)y <= re + 8) {   /* merge runs closer than 8 rows: fewer uploads */
@@ -1571,7 +1600,6 @@ ElishGdiRefresh(Device *pDevice, Resource *pResource, bool shaderRead)
       }
       if (rs >= 0)
          uploaded += ElishGdiUploadRows(pDevice, res, base, pitch, rs, re);
-      free(scan);
    }
    pResource->gdiLastCompletionNs = os_time_get_nano();
    pDevice->gdi_ms += (pResource->gdiLastCompletionNs - t0) / 1e6;
@@ -1838,6 +1866,7 @@ DestroyResource(D3D10DDI_HDEVICE hDevice,       // IN
 
    /* elish D1b-4i: drop an opened GDI surface from the device list */
    const UINT gdi_alloc = pResource->hGdiAlloc;
+   const bool mirroredGdi = gdi_alloc && pResource->gdiMirroredOpen;
    if (pResource->hGdiAlloc) {
       Device *pDev = CastDevice(hDevice);
       for (unsigned i = 0; i < pDev->ngdi; i++) {
@@ -1868,6 +1897,24 @@ DestroyResource(D3D10DDI_HDEVICE hDevice,       // IN
       }
       ElishGdiDirectRelease(pDev, pResource, gdi_alloc);
       pResource->gdiDirect = false;
+   }
+
+   // OpenResource also gives us a runtime resource for a standard GDI
+   // allocation. Only the mirror goes into GPU commands. All CPU reads of
+   // the original have finished and unlocked before the refresh returns.
+   // Drop this open through the runtime, never destroy the owner's KMT handle.
+   if (mirroredGdi && pResource->hRTResource && !pResource->shared_alloc &&
+       !pResource->hPrimaryAlloc && !pResource->opened) {
+      Device *dev = CastDevice(hDevice);
+      if (dev->KTCallbacks.pfnDeallocateCb) {
+         D3DDDICB_DEALLOCATE release = {};
+         release.hResource = pResource->hRTResource;
+         const HRESULT hr = dev->KTCallbacks.pfnDeallocateCb(dev->hDevice, &release);
+         static LONG releases;
+         const LONG count = InterlockedIncrement(&releases);
+         if (count <= 4 || !(count % 100) || FAILED(hr))
+            DebugPrintf("elishumd: GDI release #%ld hr=0x%08lx\n", count, (unsigned long)hr);
+      }
    }
 
    /* elish D2l: one shared resource fewer on this device */

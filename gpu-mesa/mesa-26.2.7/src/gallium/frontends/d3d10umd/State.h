@@ -312,6 +312,7 @@ struct Resource
    /* elish D1b-6: the texture IS the GDI allocation (GPU VA mapped through the runtime, imported into
     * turnip by token); ElishGdiRefresh does nothing.  Released in DestroyResource. */
    bool gdiDirect;
+   bool gdiMirroredOpen;  /* standard GDI surface only, excludes primary/shadow/staging */
    bool gdiLocked;       /* CPU view held (pfnLockCb) for turnip's host-transfer path */
    bool gdiResident;     /* pfnMakeResidentCb succeeded (evict on release) */
    unsigned gdiToken;
