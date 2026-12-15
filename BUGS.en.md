@@ -42,6 +42,8 @@ The user saw no artifacts on Boot 27. On Boots 26 and 27 the first fill check at
 
 **Boot 28 experiment.** We rejected the six-reader configuration for large surfaces. With the overlay removed, the GDI repeat averaged 20.90 ms but Task Manager rose to 97.34 ms (P95 141.65 ms). A separate 240-step run averaged 73.31 ms in `SetWindowPos` and 22.79 ms in `DwmFlush`. The former includes waiting for window processing. Driver timings can overlap these intervals.
 
+**Boot 29 experiment.** We returned to at most four readers and paired adjacent 64-byte loads on ARM64. The GDI repeat averaged 22.02 ms (P95 42.38 ms) and Task Manager averaged 82.51 ms (P95 126.79 ms). Task Manager did not improve over Boot 27. Dragging the window edge by touch still stutters. The automated test bypasses touch input. The first color read itself took 894 ms, so it cannot establish when the window first appeared on the display.
+
 ---
 
 This list has two parts: **fixed issues** and **open / known issues**, grouped by module. Version numbers in parentheses match the author's development log.
