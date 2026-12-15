@@ -1088,12 +1088,15 @@ struct ElishStdAlloc {
 
 static unsigned
 ElishGdiUploadRows(Device *pDevice, struct pipe_resource *res, const uint8_t *base, unsigned pitch,
-                   int rs, int re)
+                   int rs, int re, int64_t &uploadNs)
 {
    struct pipe_box box;
    u_box_2d(0, rs, res->width0, re - rs, &box);
+   const int64_t start = g_elish_trace ? os_time_get_nano() : 0;
    pDevice->pipe->texture_subdata(pDevice->pipe, res, 0, PIPE_MAP_WRITE, &box,
                                   base + (size_t)rs * pitch, pitch, 0);
+   if (start)
+      uploadNs += os_time_get_nano() - start;
    return (unsigned)(re - rs);
 }
 
@@ -1451,6 +1454,7 @@ ElishGdiRefresh(Device *pDevice, Resource *pResource, bool shaderRead)
    lk.hAllocation = pResource->hGdiAlloc;
    lk.Flags.ReadOnly = 1;
    lk.Flags.LockEntire = 1;
+   const int64_t lockStart = g_elish_trace ? os_time_get_nano() : 0;
    HRESULT hr = pDevice->KTCallbacks.pfnLockCb(pDevice->hDevice, &lk);
    if (FAILED(hr) || !lk.pData) {
       if (pResource->gdiFails < 8)
@@ -1466,6 +1470,10 @@ ElishGdiRefresh(Device *pDevice, Resource *pResource, bool shaderRead)
    const int64_t t0 = os_time_get_nano();
    const uint8_t *base = (const uint8_t *)lk.pData;
    const unsigned H = res->height0, W = res->width0, pitch = pResource->gdiPitch;
+   const unsigned kind = !pResource->gdiRowHash ? 0 : shaderRead ? 1 : 2;
+   auto &stats = pDevice->gdiStages[kind];
+   int64_t mapNs = 0, unmapNs = 0;
+   int64_t uploadNs = 0;
    unsigned uploaded = 0;
    /* elish D1b-4j: D1b-4i uploaded every bound GDI surface whole on every frame (a full-screen
     * one ~16 MB, ~40 ms: the desktop ran at ~12 fps).  Now the first refresh uploads everything
@@ -1484,14 +1492,20 @@ ElishGdiRefresh(Device *pDevice, Resource *pResource, bool shaderRead)
                              res->format == PIPE_FORMAT_B8G8R8X8_UNORM)) {
          auto pipe = pDevice->pipe;
          struct pipe_transfer *transfer = nullptr;
+         const int64_t mapStart = lockStart ? os_time_get_nano() : 0;
          auto dst = (uint8_t *)pipe->texture_map(pipe, res, 0, PIPE_MAP_WRITE | PIPE_MAP_DISCARD_RANGE,
                                                  &box, &transfer);
+         if (lockStart)
+            mapNs = os_time_get_nano() - mapStart;
          if (dst) {
             if (transfer->stride >= 4 * W) {
                ElishScanRows(base, W, H, pitch, pResource->gdiRowHash, true, dst, transfer->stride);
                copied = true;
             }
+            const int64_t unmapStart = lockStart ? os_time_get_nano() : 0;
             pipe->texture_unmap(pipe, transfer);
+            if (lockStart)
+               unmapNs = os_time_get_nano() - unmapStart;
          }
          static LONG logged_copies;
          if (InterlockedIncrement(&logged_copies) <= 4)
@@ -1524,9 +1538,13 @@ ElishGdiRefresh(Device *pDevice, Resource *pResource, bool shaderRead)
                                             : "sampled rows + exact rescan around changes",
                      force_exact ? " (D1b-6q: exact forced)" : "");
       }
-      if (!copied)
+      if (!copied) {
+         const int64_t uploadStart = lockStart ? os_time_get_nano() : 0;
          pDevice->pipe->texture_subdata(pDevice->pipe, res, 0, PIPE_MAP_WRITE | PIPE_MAP_DISCARD_RANGE,
                                         &box, base, pitch, 0);
+         if (lockStart)
+            uploadNs = os_time_get_nano() - uploadStart;
+      }
       uploaded = H;
    } else {
       /* elish D1b-5c: D1b-4j/5b hashed only every 8th row and uploaded +-7 rows around a changed
@@ -1594,12 +1612,12 @@ ElishGdiRefresh(Device *pDevice, Resource *pResource, bool shaderRead)
             continue;
          }
          if (rs >= 0)
-            uploaded += ElishGdiUploadRows(pDevice, res, base, pitch, rs, re);
+            uploaded += ElishGdiUploadRows(pDevice, res, base, pitch, rs, re, uploadNs);
          rs = (int)y;
          re = (int)y + 1;
       }
       if (rs >= 0)
-         uploaded += ElishGdiUploadRows(pDevice, res, base, pitch, rs, re);
+         uploaded += ElishGdiUploadRows(pDevice, res, base, pitch, rs, re, uploadNs);
    }
    pResource->gdiLastCompletionNs = os_time_get_nano();
    pDevice->gdi_ms += (pResource->gdiLastCompletionNs - t0) / 1e6;
@@ -1613,7 +1631,27 @@ ElishGdiRefresh(Device *pDevice, Resource *pResource, bool shaderRead)
    memset(&ul, 0, sizeof ul);
    ul.NumAllocations = 1;
    ul.phAllocations = &pResource->hGdiAlloc;
+   const int64_t unlockStart = lockStart ? os_time_get_nano() : 0;
    pDevice->KTCallbacks.pfnUnlockCb(pDevice->hDevice, &ul);
+   if (lockStart) {
+      const int64_t end = os_time_get_nano();
+      stats.lock += t0 - lockStart;
+      stats.map += mapNs;
+      stats.unmap += unmapNs;
+      stats.upload += uploadNs;
+      // Includes comparison, fused copy, run coalescing and bookkeeping.
+      stats.scan += pResource->gdiLastCompletionNs - t0 - mapNs - unmapNs - uploadNs;
+      stats.unlock += end - unlockStart;
+      stats.total += end - lockStart;
+      stats.rows += uploaded;
+      if (++stats.count == 128) {
+         DebugPrintf("elishumd: GDI stages %s n=128 rows=%u ms lock=%.2f map=%.2f scan=%.2f unmap=%.2f upload=%.2f unlock=%.2f total=%.2f\n",
+                     kind == 0 ? "init" : kind == 1 ? "shader" : "other", stats.rows,
+                     stats.lock / 1e6, stats.map / 1e6, stats.scan / 1e6, stats.unmap / 1e6,
+                     stats.upload / 1e6, stats.unlock / 1e6, stats.total / 1e6);
+         stats = {};
+      }
+   }
 
    static unsigned logged;
    if (logged < 12) {
@@ -1752,7 +1790,9 @@ OpenResource(D3D10DDI_HDEVICE hDevice,                            // IN
             pOpenResource->pOpenAllocationInfo[0].PrivateDriverDataSize >= sizeof(ElishShareInfo))
       info = (const ElishShareInfo *)pOpenResource->pOpenAllocationInfo[0].pPrivateDriverData;
 
-   DebugPrintf("elishumd: share: OpenResource allocations %u, resource data %u B, alloc data %u B\n",
+   static LONG loggedOpens;
+   if (g_elish_trace && InterlockedIncrement(&loggedOpens) <= 16)
+      DebugPrintf("elishumd: share: OpenResource allocations %u, resource data %u B, alloc data %u B\n",
                pOpenResource->NumAllocations, pOpenResource->PrivateDriverDataSize,
                (pOpenResource->NumAllocations && pOpenResource->pOpenAllocationInfo) ?
                pOpenResource->pOpenAllocationInfo[0].PrivateDriverDataSize : 0);

@@ -172,6 +172,11 @@ struct Device
    /* elish D1b-4j: GDI refresh cost since the last report (logged every 200 frames) */
    double gdi_ms;
    unsigned gdi_checks, gdi_rows;
+   // Separate successful initial fills, PS reads and other refreshes.
+   struct {
+      unsigned count, rows;
+      int64_t lock, map, scan, unmap, upload, unlock, total;
+   } gdiStages[3];
    /* elish D1b-5b: full GDI check on frame gdi_full_serial (every row hashed: rows the 1-in-8 sampling
     * had missed are counted, logged and uploaded) */
    unsigned gdi_full_serial, gdi_full_surfaces, gdi_full_stale, gdi_full_rows;
