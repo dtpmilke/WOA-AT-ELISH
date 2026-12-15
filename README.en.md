@@ -2,6 +2,8 @@
 
 [Русский](README.md) · [English](README.en.md) · [中文](README.zh.md)
 
+[CPU, GPU and DDR temperature monitor (host tested)](tsens/README.en.md)
+
 ## Fork update · 2026-12-15
 
 On Xiaomi Pad 5 Pro we verified Windows brightness control, all six Quick Settings icons and resizing with transparency on. Mean GDI test time fell from 36.02 to 29.43 ms per step. Task Manager remains slower. See [test details and limitations](BUGS.en.md#gpu-20261215). These fixes require a new driver build and are absent from the 12-13 package.

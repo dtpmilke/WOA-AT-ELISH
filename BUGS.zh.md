@@ -2,6 +2,8 @@
 
 [Русский](BUGS.md) · [English](BUGS.en.md) · [中文](BUGS.zh.md)
 
+[CPU、GPU 和 DDR 温度监控（仅在电脑上验证）](tsens/README.zh.md)
+
 [使用说明](README.zh.md)
 
 <a id="tsens-elish"></a>
@@ -10,7 +12,7 @@
 
 2026 年 11 月 23 日，旧版 Windows 安装环境通过 `elishtsens` 读取到 25 个有效传感器数值。GPU 通道 `gpuss-0` 和 `gpuss-1` 分别为 37.6 和 40.5 °C。`ThermTmax` 的 48.4 °C 为 CPU 集群最高温度。
 
-12 月 15 日第 29 次启动时没有安装 `elishtsens` 服务，Windows 也没有提供温区读数。三次查询 PM8150B 的 `BatteryTemperature` 均返回 304.5 K（约 31.4 °C）。本次未取得 CPU 和 GPU 温度。恢复监控前应先评估 `ThermCtl=0` 模式。旧版频率控制模式可能与 [elishclk](elish-clk/clk.c) 冲突。
+12 月 15 日第 29 次启动时没有安装 `elishtsens` 服务，Windows 也没有提供温区读数。三次查询 PM8150B 的 `BatteryTemperature` 均返回 304.5 K（约 31.4 °C）。本次未取得 CPU 和 GPU 温度。旧版频率控制模式可能与 [elishclk](elish-clk/clk.c) 冲突。
 
 <a id="gpu-20261215"></a>
 
