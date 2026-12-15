@@ -40,6 +40,8 @@ The user saw no artifacts on Boot 27. On Boots 26 and 27 the first fill check at
 | Task Manager · mean | 90.97 | 83.19 | 78.84 |
 | Task Manager · P95 | 135.05 | 138.95 | 113.26 |
 
+**Boot 28 experiment.** We rejected the six-reader configuration for large surfaces. With the overlay removed, the GDI repeat averaged 20.90 ms but Task Manager rose to 97.34 ms (P95 141.65 ms). A separate 240-step run averaged 73.31 ms in `SetWindowPos` and 22.79 ms in `DwmFlush`. The former includes waiting for window processing. Driver timings can overlap these intervals.
+
 ---
 
 This list has two parts: **fixed issues** and **open / known issues**, grouped by module. Version numbers in parentheses match the author's development log.
