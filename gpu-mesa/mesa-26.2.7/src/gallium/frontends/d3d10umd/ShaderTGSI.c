@@ -416,8 +416,20 @@ elish_tess_input(struct Shader_xlate *sx, unsigned reg)
    if (!sx->inputs[reg].declared) {
       bool pos = sx->shader_type == D3D11_SB_HULL_SHADER && sx->info &&
                  (sx->info->in_pos_mask & (1u << reg));
-      sx->inputs[reg].reg = pos ? ureg_DECL_input(sx->ureg, TGSI_SEMANTIC_POSITION, 0, 0, 1)
-                                : ureg_DECL_input(sx->ureg, TGSI_SEMANTIC_GENERIC, reg, 0, 1);
+      bool clip = sx->shader_type == D3D11_SB_HULL_SHADER && sx->info &&
+                  (sx->info->in_clip_mask & (1u << reg));
+      if (pos) {
+         sx->inputs[reg].reg = ureg_DECL_input(sx->ureg, TGSI_SEMANTIC_POSITION, 0, 0, 1);
+      } else if (clip) {
+         unsigned clip_idx = 0;
+         for (unsigned k = 0; k < reg; k++)
+            if (sx->info->in_clip_mask & (1u << k))
+               clip_idx++;
+         sx->inputs[reg].reg = ureg_DECL_input(sx->ureg, TGSI_SEMANTIC_CLIPDIST, clip_idx, 0, 1);
+         ureg_property(sx->ureg, TGSI_PROPERTY_NUM_CLIPDIST_ENABLED, (clip_idx + 1u) * 4u);
+      } else {
+         sx->inputs[reg].reg = ureg_DECL_input(sx->ureg, TGSI_SEMANTIC_GENERIC, reg, 0, 1);
+      }
       sx->inputs[reg].declared = true;
       sx->inputs[reg].writemask = TGSI_WRITEMASK_XYZW;
    }
@@ -1256,7 +1268,7 @@ translate_src_operand(struct Shader_xlate *sx,
          reg = sx->imms;
          reg.Index += operand->base.index[0].imm;
          reg = ureg_src_indirect(
-            sx->imms,
+            reg,
             translate_relative_operand(sx, &operand->base.index[0].rel));
          break;
       default:
@@ -3203,13 +3215,13 @@ Shader_tgsi_translate_impl(struct Shader_xlate *sxp,
             sx.clip_distance_mapping[numcliporcull].tgsi = numcliporcull;
             if (opcode.dcl_siv_name == D3D10_SB_NAME_CLIP_DISTANCE) {
                ++sx.num_clip_distances_declared;
-               /* re-emit should be safe... */
+               /* re-emit should be safe... TGSI_PROPERTY_NUM_CLIPDIST_ENABLED counts scalar floats. */
                ureg_property(ureg, TGSI_PROPERTY_NUM_CLIPDIST_ENABLED,
-                             sx.num_clip_distances_declared);
+                             sx.num_clip_distances_declared * 4u);
             } else {
                ++sx.num_cull_distances_declared;
                ureg_property(ureg, TGSI_PROPERTY_NUM_CULLDIST_ENABLED,
-                             sx.num_cull_distances_declared);
+                             sx.num_cull_distances_declared * 4u);
             }
          } else if (0 && opcode.dcl_siv_name == D3D10_SB_NAME_CULL_DISTANCE) {
             sx.cull_distance_mapping[sx.num_cull_distances_declared].d3d =

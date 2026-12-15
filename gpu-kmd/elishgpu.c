@@ -3276,10 +3276,23 @@ static VOID EgCountLoad(PUNICODE_STRING registry)
     g_LoadNo = n;
 }
 
-// ---- DXGK_BRIGHTNESS_INTERFACE (v1) -> elishbl.sys (\Device\ElishBacklight) ------------
-#define EG_FILE_DEVICE_ELISHBL  0x8B11u
-#define EG_IOCTL_ELISHBL_SET    CTL_CODE(EG_FILE_DEVICE_ELISHBL, 0x800, METHOD_BUFFERED, FILE_ANY_ACCESS)
-#define EG_IOCTL_ELISHBL_GET    CTL_CODE(EG_FILE_DEVICE_ELISHBL, 0x801, METHOD_BUFFERED, FILE_ANY_ACCESS)
+// ---- DXGK_BRIGHTNESS_INTERFACE (v1) -> elishbl.sys (\??\ElishBacklight) ----------------
+// Supports both elishbl variants:
+//   v2 (SPB / Resource Hub): dev 0x8A11, fn 0x900 (GET_INFO, 60B, u32[2]=level),
+//                            fn 0x901 (SET, 8B {Level, Flags: bit0=save, bit1=allow<min})
+//   v1 (GENI direct):        dev 0x8B11, fn 0x800 (SET, 4B level), fn 0x801 (GET, 16B state)
+#define EG_FILE_DEVICE_ELISHBL_V2  0x8A11u
+#define EG_IOCTL_ELISHBL_V2_INFO   CTL_CODE(EG_FILE_DEVICE_ELISHBL_V2, 0x900, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define EG_IOCTL_ELISHBL_V2_SET    CTL_CODE(EG_FILE_DEVICE_ELISHBL_V2, 0x901, METHOD_BUFFERED, FILE_ANY_ACCESS)
+
+#define EG_FILE_DEVICE_ELISHBL     0x8B11u
+#define EG_IOCTL_ELISHBL_SET       CTL_CODE(EG_FILE_DEVICE_ELISHBL, 0x800, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define EG_IOCTL_ELISHBL_GET       CTL_CODE(EG_FILE_DEVICE_ELISHBL, 0x801, METHOD_BUFFERED, FILE_ANY_ACCESS)
+
+typedef struct _EG_ELISHBL_V2_SET {
+    ULONG Level;
+    ULONG Flags;
+} EG_ELISHBL_V2_SET;
 
 typedef struct _EG_ELISHBL_STATE {
     ULONG Level;
@@ -3305,7 +3318,7 @@ static NTSTATUS EgBacklightIoctl(ULONG code, PVOID inBuf, ULONG inLen, PVOID out
     if (KeGetCurrentIrql() != PASSIVE_LEVEL) {
         return STATUS_INVALID_LEVEL;
     }
-    RtlInitUnicodeString(&path, L"\\Device\\ElishBacklight");
+    RtlInitUnicodeString(&path, L"\\??\\ElishBacklight");
     InitializeObjectAttributes(&oa, &path, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
     status = ZwCreateFile(&h, GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, &oa, &io, NULL, 0,
                           FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN,
@@ -3356,6 +3369,7 @@ static NTSTATUS APIENTRY EgGetPossibleBrightness(PVOID ctx, ULONG bufSize, PUCHA
 static NTSTATUS APIENTRY EgSetBrightness(PVOID ctx, UCHAR brightness)
 {
     EG_ADAPTER *a = (EG_ADAPTER *)ctx;
+    EG_ELISHBL_V2_SET v2;
     ULONG level;
     NTSTATUS status;
 
@@ -3367,7 +3381,12 @@ static NTSTATUS APIENTRY EgSetBrightness(PVOID ctx, UCHAR brightness)
     }
     a->BrightnessPct = brightness;
     level = EgBrightnessPctToLevel(brightness);
-    status = EgBacklightIoctl(EG_IOCTL_ELISHBL_SET, &level, sizeof(level), NULL, 0u);
+    v2.Level = level;
+    v2.Flags = 3u;  // bit 0: save to registry, bit 1: allow full 0..2047 range
+    status = EgBacklightIoctl(EG_IOCTL_ELISHBL_V2_SET, &v2, sizeof(v2), NULL, 0u);
+    if (status == STATUS_INVALID_DEVICE_REQUEST) {
+        status = EgBacklightIoctl(EG_IOCTL_ELISHBL_SET, &level, sizeof(level), NULL, 0u);
+    }
     if (!NT_SUCCESS(status)) {
         EgLog("disp: bl set status", (ULONG)status);
         if (status == STATUS_OBJECT_NAME_NOT_FOUND || status == STATUS_NO_SUCH_DEVICE) {
@@ -3381,19 +3400,30 @@ static NTSTATUS APIENTRY EgSetBrightness(PVOID ctx, UCHAR brightness)
 static NTSTATUS APIENTRY EgGetBrightness(PVOID ctx, PUCHAR brightness)
 {
     EG_ADAPTER *a = (EG_ADAPTER *)ctx;
+    ULONG info[15];
     EG_ELISHBL_STATE st;
     NTSTATUS status;
 
     if (a == NULL || brightness == NULL) {
         return STATUS_INVALID_PARAMETER;
     }
-    RtlZeroMemory(&st, sizeof(st));
-    status = EgBacklightIoctl(EG_IOCTL_ELISHBL_GET, NULL, 0u, &st, sizeof(st));
-    if (NT_SUCCESS(status) && st.LastStatus == 0u) {
-        UCHAR pct = EgBrightnessLevelToPct(st.Level);
+    RtlZeroMemory(info, sizeof(info));
+    status = EgBacklightIoctl(EG_IOCTL_ELISHBL_V2_INFO, NULL, 0u, info, sizeof(info));
+    if (NT_SUCCESS(status)) {
+        UCHAR pct = EgBrightnessLevelToPct(info[2]);
         a->BrightnessPct = pct;
         *brightness = pct;
         return STATUS_SUCCESS;
+    }
+    if (status == STATUS_INVALID_DEVICE_REQUEST) {
+        RtlZeroMemory(&st, sizeof(st));
+        status = EgBacklightIoctl(EG_IOCTL_ELISHBL_GET, NULL, 0u, &st, sizeof(st));
+        if (NT_SUCCESS(status) && st.LastStatus == 0u) {
+            UCHAR pct = EgBrightnessLevelToPct(st.Level);
+            a->BrightnessPct = pct;
+            *brightness = pct;
+            return STATUS_SUCCESS;
+        }
     }
     *brightness = a->BrightnessPct;
     return STATUS_SUCCESS;

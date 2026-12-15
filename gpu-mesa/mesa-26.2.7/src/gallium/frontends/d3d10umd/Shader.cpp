@@ -1635,10 +1635,14 @@ CreateHullShader(D3D10DDI_HDEVICE hDevice, const UINT *pCode, D3D10DDI_HSHADER h
    memset(pShader, 0, sizeof *pShader);
    memset(&info, 0, sizeof info);
    if (pSig) {
-      for (UINT i = 0; i < pSig->NumInputSignatureEntries; i++)
-         if (pSig->pInputSignature[i].SystemValue == D3D10_SB_NAME_POSITION &&
-             pSig->pInputSignature[i].Register < 32)
-            info.in_pos_mask |= 1u << pSig->pInputSignature[i].Register;
+      for (UINT i = 0; i < pSig->NumInputSignatureEntries; i++) {
+         if (pSig->pInputSignature[i].Register < 32) {
+            if (pSig->pInputSignature[i].SystemValue == D3D10_SB_NAME_POSITION)
+               info.in_pos_mask |= 1u << pSig->pInputSignature[i].Register;
+            else if (pSig->pInputSignature[i].SystemValue == D3D10_SB_NAME_CLIP_DISTANCE)
+               info.in_clip_mask |= 1u << pSig->pInputSignature[i].Register;
+         }
+      }
       for (UINT i = 0; i < pSig->NumOutputSignatureEntries; i++)
          if (pSig->pOutputSignature[i].Register < 32)
             info.hs_out_mask |= 1u << pSig->pOutputSignature[i].Register;
@@ -1650,9 +1654,9 @@ CreateHullShader(D3D10DDI_HDEVICE hDevice, const UINT *pCode, D3D10DDI_HSHADER h
    pShader->tess_output_primitive = info.tess_output_primitive;
    if (pShader->state.tokens)
       pShader->handle = pipe->create_tcs_state(pipe, &pShader->state);
-   DebugPrintf("elishumd: hull shader %p (domain %d, partitioning %d, output %d, inputs pos 0x%x out 0x%x)\n",
+   DebugPrintf("elishumd: hull shader %p (domain %d, partitioning %d, output %d, inputs pos 0x%x clip 0x%x out 0x%x)\n",
                pShader->handle, info.tess_domain, info.tess_partitioning, info.tess_output_primitive,
-               info.in_pos_mask, info.hs_out_mask);
+               info.in_pos_mask, info.in_clip_mask, info.hs_out_mask);
 }
 
 void APIENTRY
