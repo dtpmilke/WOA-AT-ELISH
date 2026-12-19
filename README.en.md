@@ -2,7 +2,15 @@
 
 [Русский](README.md) · [English](README.en.md) · [中文](README.zh.md)
 
-[CPU, GPU and DDR temperature monitor (host tested)](tsens/README.en.md)
+## FlatOut 2 on Adreno 650 · 18 December 2026
+
+We reached a race in **FlatOut 2 x86** on a Xiaomi Pad 5 Pro Wi-Fi running Windows 11 ARM64 (26300). DXVK 1.10.3 translates Direct3D 9 calls to Vulkan and Turnip x86 renders on the GPU. The display fix restores the correct red and blue channels. The ARM64 touch overlay supports menus and driving while the game keeps focus.
+
+At 2560×1600 we observed **15–18 FPS** in a race with occasional dips. Intro videos stutter. Set `ELISH_TU_GMEM=1` to allow GMEM. Two depth test frames passed all 8,192,000 pixel checks. We have yet to measure a repeatable FPS gain from GMEM.
+
+[Build and test instructions](tools/flatout-x86/README.md#english) assume a compatible elish driver, the x86 Vulkan loader and a separate game folder. The repository contains source and tests. Supply your own game and DXVK. Other games remain untested.
+
+The [TSENS monitor](tsens/README.en.md) returned valid readings on all 25 channels in each of 60 samples over two minutes.
 
 ## Fork update · 2026-12-15
 
@@ -114,7 +122,7 @@ App / DWM ──D3D10/11──> elishumd.dll (ARM64X forwarder: _arm64 native / 
 ```
 
 - DXVK and vkd3d-proton are used from the application folder, not through the system's automatic path.
-- There is no system D3D9 / D3D12 user-mode driver yet, and 32-bit programs are not supported. See BUGS.en.md.
+- There is no system-wide D3D9 or D3D12 driver. The x86 test uses a game-local Vulkan driver and DXVK. See BUGS.en.md.
 
 ## Directories
 

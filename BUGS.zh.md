@@ -2,7 +2,7 @@
 
 [Русский](BUGS.md) · [English](BUGS.en.md) · [中文](BUGS.zh.md)
 
-[CPU、GPU 和 DDR 温度监控（仅在电脑上验证）](tsens/README.zh.md)
+[CPU、GPU 和 DDR 温度监控（第 31 次启动时已在平板上验证）](tsens/README.zh.md)
 
 [使用说明](README.zh.md)
 
@@ -13,6 +13,8 @@
 2026 年 11 月 23 日，旧版 Windows 安装环境通过 `elishtsens` 读取到 25 个有效传感器数值。GPU 通道 `gpuss-0` 和 `gpuss-1` 分别为 37.6 和 40.5 °C。`ThermTmax` 的 48.4 °C 为 CPU 集群最高温度。
 
 12 月 15 日第 29 次启动时没有安装 `elishtsens` 服务，Windows 也没有提供温区读数。三次查询 PM8150B 的 `BatteryTemperature` 均返回 304.5 K（约 31.4 °C）。本次未取得 CPU 和 GPU 温度。旧版频率控制模式可能与 [elishclk](elish-clk/clk.c) 冲突。
+
+2026 年 12 月 15 日第 31 次启动时，平板处于唤醒状态。`elishtmon` 一次请求返回了 25 个有效读数（`ValidMask=0x1FFFFFF`）。CPU 各通道最高为 62 °C，GPU0 为 44.6 °C，GPU1 为 47.8 °C，DDR 为 48.6 °C。未更改频率设置。尚未测试持续负载和睡眠唤醒。
 
 <a id="gpu-20261215"></a>
 
@@ -205,7 +207,7 @@
 ### GPU
 
 15. **D3D9、D3D12 没有系统级驱动**：D3D12 只能用应用目录里的 vkd3d-proton。
-16. **不支持 32 位程序**：没有 x86 用户态驱动。
+16. **x86 支持有限**。已通过游戏目录中的 Turnip x86 和 DXVK 运行 [FlatOut 2](tools/flatout-x86/README.md#中文)。其他游戏尚未测试。
 17. **通过 System32\vulkan-1.dll 的 Vulkan 程序拿不到 GPU**：这个 loader 只有 ARM64 版本，需要做一个 ARM64X 转发。
 18. turnip 还要用 `TU_DEBUG=sysmem,noubwc,nolrz`：GMEM、UBWC、LRZ 都没开，性能没有发挥出来。
 19. 旧版每帧开销（[新测试](#gpu-20261215)）GDI 镜像约 3.7 ms，全屏 blit 加等待约 4.2 ms。

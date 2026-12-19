@@ -2,7 +2,15 @@
 
 [Русский](README.md) · [English](README.en.md) · [中文](README.zh.md)
 
-[CPU、GPU 和 DDR 温度监控（仅在电脑上验证）](tsens/README.zh.md)
+## 在 Adreno 650 上运行 FlatOut 2 · 2026 年 12 月 18 日
+
+在运行 Windows 11 ARM64（26300）的小米平板 5 Pro Wi-Fi 上，**FlatOut 2 x86** 已能从菜单进入比赛。DXVK 1.10.3 将 Direct3D 9 调用转换为 Vulkan 调用，由 Turnip x86 使用 GPU 渲染。红蓝通道颠倒的问题已修复。ARM64 触控面板支持菜单操作和驾驶，使用时游戏保持焦点。
+
+在 2560×1600 分辨率下，比赛中观察到的帧率约为 **15–18 FPS**，偶尔会更低。开场视频仍有卡顿。设置 `ELISH_TU_GMEM=1` 可允许使用 GMEM。两帧深度测试共检查了 8,192,000 个像素，全部正确。尚未确认 GMEM 能稳定提高帧率。
+
+[构建和测试说明](tools/flatout-x86/README.md#中文)要求使用兼容的 elish 驱动、32 位 Vulkan 加载器和单独的游戏目录。仓库提供源码和测试工具，游戏和 DXVK 需自行准备。尚未测试其他游戏。
+
+[TSENS 监控工具](tsens/README.zh.md)在两分钟内采样 60 次，每次均获得全部 25 个通道的有效读数。
 
 ## 分支更新 · 2026-12-15
 
@@ -102,7 +110,7 @@
 ```
 
 - DXVK、vkd3d-proton 是放在应用目录里用的，不走系统自动路径。
-- 系统还没有 D3D9 / D3D12 用户态驱动，也不支持 32 位程序，详见 BUGS.zh.md。
+- 系统尚无 D3D9 或 D3D12 用户态驱动。x86 测试使用游戏目录中的 Vulkan 驱动和 DXVK，详见 BUGS.zh.md。
 
 ## 目录
 

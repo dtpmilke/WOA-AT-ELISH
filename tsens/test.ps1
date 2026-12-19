@@ -26,3 +26,4 @@ $data[8] = 3
 $data[0] = 2
 Assert-BadFrame $data
 'TSENS decoder PASS'
+& "$PSScriptRoot\monitor.ps1" -SelfTest -TwoPhases

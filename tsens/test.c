@@ -1,6 +1,17 @@
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <wchar.h>
+#include "board.h"
+
+static int match(void *context, const wchar_t *name, const wchar_t *expected, size_t bytes)
+{
+    const wchar_t **fields = context;
+    const wchar_t *value = !wcscmp(name, L"SystemProductName") ? fields[0] :
+                           !wcscmp(name, L"SystemSKU") ? fields[1] :
+                           !wcscmp(name, L"BaseBoardProduct") ? fields[2] : NULL;
+    return value && bytes == (wcslen(value) + 1) * sizeof(wchar_t) && !wcscmp(value, expected);
+}
 
 struct Bank { uint32_t ctrl, ready, status[16], reads[16], polls; };
 static uint32_t fake(struct Bank *b, unsigned off)
@@ -19,6 +30,19 @@ static uint32_t fake(struct Bank *b, unsigned off)
 int main(int argc, char **argv)
 {
     assert(argc == 2 && sizeof(TS_SAMPLE) == 116);
+    const wchar_t *fields[] = {L"Xiaomi Pad 5 Pro", L"M2105K81AC", L"K81A"};
+    assert(TsBoardMatches(fields, match));
+    for (unsigned i = 0; i < 3; ++i) {
+        const wchar_t *original = fields[i];
+        fields[i] = NULL;
+        assert(!TsBoardMatches(fields, match));
+        fields[i] = L"unknown";
+        assert(!TsBoardMatches(fields, match));
+        fields[i] = original;
+    }
+    fields[1] = L"M2105K81BC";
+    assert(!TsBoardMatches(fields, match));
+    puts("TSENS board guard PASS");
     struct Bank a = {0}, b = {0};
     void *banks[] = {&a, &b};
     TS_SAMPLE s;

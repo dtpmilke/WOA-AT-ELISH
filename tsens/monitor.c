@@ -4,37 +4,41 @@
 #include <wdmsec.h>
 #define TS_READ(base, off) READ_REGISTER_ULONG((PULONG)((PUCHAR)(base) + (off)))
 #include "sample.h"
+#include "board.h"
+
+/* sm8250.dtsi describes each SROT and TM window as 0x1ff bytes. */
+#define TS_WINDOW_BYTES 0x1ffu
 
 DRIVER_INITIALIZE DriverEntry;
 EVT_WDF_DRIVER_DEVICE_ADD TsAdd;
 EVT_WDF_IO_QUEUE_IO_READ TsRead;
 
-/* Check SMBIOS on the kernel side too. Never map on an unknown board. */
+static int MatchesValue(void *key, const wchar_t *field, const wchar_t *expected, size_t length)
+{
+    UNICODE_STRING name;
+    ULONG size;
+    RtlInitUnicodeString(&name, field);
+    ULONG bytes = FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + (ULONG)length;
+    PKEY_VALUE_PARTIAL_INFORMATION info = ExAllocatePool2(POOL_FLAG_PAGED, bytes, 'nMsT');
+    if (!info) return FALSE;
+    NTSTATUS status = ZwQueryValueKey(key, &name, KeyValuePartialInformation, info, bytes, &size);
+    int match = NT_SUCCESS(status) && info->Type == REG_SZ && info->DataLength == length &&
+                RtlCompareMemory(info->Data, expected, length) == length;
+    ExFreePoolWithTag(info, 'nMsT');
+    return match;
+}
+
 static BOOLEAN IsElish(void)
 {
     DECLARE_CONST_UNICODE_STRING(key, L"\\Registry\\Machine\\HARDWARE\\DESCRIPTION\\System\\BIOS");
-    DECLARE_CONST_UNICODE_STRING(name, L"SystemProductName");
-    DECLARE_CONST_UNICODE_STRING(model, L"Xiaomi Pad 5 Pro");
     OBJECT_ATTRIBUTES oa;
     HANDLE h;
-    ULONG size;
     InitializeObjectAttributes(&oa, (PUNICODE_STRING)&key,
                                OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     if (!NT_SUCCESS(ZwOpenKey(&h, KEY_QUERY_VALUE, &oa)))
         return FALSE;
-    ULONG bytes = FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + model.MaximumLength;
-    PKEY_VALUE_PARTIAL_INFORMATION info = ExAllocatePool2(POOL_FLAG_PAGED, bytes, 'nMsT');
-    if (!info) {
-        ZwClose(h);
-        return FALSE;
-    }
-    NTSTATUS status = ZwQueryValueKey(h, (PUNICODE_STRING)&name, KeyValuePartialInformation,
-                                      info, bytes, &size);
+    BOOLEAN match = (BOOLEAN)TsBoardMatches(h, MatchesValue);
     ZwClose(h);
-    BOOLEAN match = (BOOLEAN)(NT_SUCCESS(status) && info->Type == REG_SZ &&
-                    info->DataLength == model.MaximumLength &&
-                    RtlCompareMemory(info->Data, model.Buffer, model.MaximumLength) == model.MaximumLength);
-    ExFreePoolWithTag(info, 'nMsT');
     return match;
 }
 
@@ -42,7 +46,7 @@ static PVOID MapReadOnly(LONGLONG address)
 {
     PHYSICAL_ADDRESS pa;
     pa.QuadPart = address;
-    return MmMapIoSpaceEx(pa, PAGE_SIZE, PAGE_READONLY | PAGE_NOCACHE);
+    return MmMapIoSpaceEx(pa, TS_WINDOW_BYTES, PAGE_READONLY | PAGE_NOCACHE);
 }
 
 VOID TsRead(WDFQUEUE queue, WDFREQUEST request, size_t length)
@@ -64,8 +68,8 @@ VOID TsRead(WDFQUEUE queue, WDFREQUEST request, size_t length)
     else
         status = STATUS_INSUFFICIENT_RESOURCES;
     for (unsigned i = 0; i < 2; ++i) {
-        if (ctrl[i]) MmUnmapIoSpace(ctrl[i], PAGE_SIZE);
-        if (tm[i]) MmUnmapIoSpace(tm[i], PAGE_SIZE);
+        if (ctrl[i]) MmUnmapIoSpace(ctrl[i], TS_WINDOW_BYTES);
+        if (tm[i]) MmUnmapIoSpace(tm[i], TS_WINDOW_BYTES);
     }
     WdfRequestCompleteWithInformation(request, status, NT_SUCCESS(status) ? sizeof(TS_SAMPLE) : 0);
 }

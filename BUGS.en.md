@@ -2,7 +2,7 @@
 
 [Русский](BUGS.md) · [English](BUGS.en.md) · [中文](BUGS.zh.md)
 
-[CPU, GPU and DDR temperature monitor (host tested)](tsens/README.en.md)
+[CPU, GPU and DDR temperature monitor (tested on the tablet in boot 31)](tsens/README.en.md)
 
 [Instructions](README.en.md)
 
@@ -13,6 +13,8 @@
 On 23 November 2026, the earlier Windows installation reported 25 valid readings via `elishtsens`. GPU channels `gpuss-0` and `gpuss-1` read 37.6 and 40.5 °C. The 48.4 °C `ThermTmax` value covered CPU clusters.
 
 On 15 December, Boot 29 lacked the `elishtsens` service and Windows exposed no thermal zone readings. Three PM8150B `BatteryTemperature` queries returned 304.5 K (about 31.4 °C). CPU and GPU temperatures were unavailable. The older clock control mode may conflict with [elishclk](elish-clk/clk.c).
+
+On 15 December 2026, one `elishtmon` request on the awake tablet in boot 31 returned 25 valid readings (`ValidMask=0x1FFFFFF`). CPU peaked across channels at 62 °C, GPU0 read 44.6 °C, GPU1 read 47.8 °C and DDR read 48.6 °C. Clock settings were unchanged. Sustained load and resume remain untested.
 
 <a id="gpu-20261215"></a>
 
@@ -205,7 +207,7 @@ It finally got stuck on clock init and whole-system freezes, so we wrote our own
 ### GPU
 
 15. **No system driver for D3D9 or D3D12**: D3D12 only works through vkd3d-proton in the application folder.
-16. **No 32-bit programs**: there is no x86 user-mode driver.
+16. **Limited x86 support**. [FlatOut 2](tools/flatout-x86/README.md#english) ran with a local Turnip x86 build and DXVK. Other games remain untested.
 17. **Vulkan programs that go through System32\vulkan-1.dll do not get the GPU**: that loader is ARM64 only; it needs an ARM64X forwarder.
 18. turnip still needs `TU_DEBUG=sysmem,noubwc,nolrz`: GMEM, UBWC and LRZ are all off, so performance is not fully used.
 19. Historical per-frame cost ([new measurements](#gpu-20261215)) — about 3.7 ms for the GDI mirror, and about 4.2 ms for the full-screen blit plus wait.
